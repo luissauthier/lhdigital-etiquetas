@@ -39,7 +39,7 @@ window.OrdersService = (() => {
   /* ---- Lojas (tenants): marca, WhatsApp, Pix e preço por cartela ---- */
 
   const LS_TENANTS = 'lhdigital_tenants_v1';
-  const TENANT_FIELDS = ['name', 'logo_url', 'whatsapp_number', 'pix_key',
+  const TENANT_FIELDS = ['name', 'logo_url', 'theme', 'whatsapp_number', 'pix_key',
     'price_mix_cents', 'price_p_cents', 'price_g_cents'];
   const tenantCache = new Map();
 
@@ -47,7 +47,7 @@ window.OrdersService = (() => {
     let list = readLS(LS_TENANTS, null);
     if (!list) {
       list = Object.entries(cfg().TENANTS).map(([id, t]) => ({
-        id, name: t.name, active: true, logo_url: null,
+        id, name: t.name, active: true, logo_url: null, theme: {},
         whatsapp_number: t.whatsapp || '', pix_key: '',
         price_mix_cents: 0, price_p_cents: 0, price_g_cents: 0
       }));
@@ -62,6 +62,7 @@ window.OrdersService = (() => {
       id,
       name: t.name || id,
       logo_url: null,
+      theme: {},
       whatsapp_number: t.whatsapp || '',
       pix_key: '',
       price_mix_cents: 0,
@@ -98,14 +99,55 @@ window.OrdersService = (() => {
     return demoTenants().map(r => withDefaults(r.id, r));
   }
 
+  const isHexColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+  // Logo da loja: bucket público brand-assets/<loja>/logo-<uuid>.<ext> (até 1 MB).
+  // Demo: vira data URL (fica no localStorage).
+  async function uploadTenantLogo(tenantId, file) {
+    if (!file) return null;
+    const ext = UPLOAD_EXT[file.type];
+    if (!ext) throw new Error('Formato não suportado (use PNG, JPG ou WEBP).');
+    if (file.size > 1024 * 1024) throw new Error('Logo muito grande (máximo 1 MB).');
+    const sb = client();
+    if (!sb) {
+      return await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(new Error('Falha ao ler a imagem.'));
+        fr.readAsDataURL(file);
+      });
+    }
+    const path = `${tenantId}/logo-${crypto.randomUUID()}.${ext}`;
+    const { error } = await sb.storage.from('brand-assets').upload(path, file, {
+      cacheControl: '31536000', contentType: file.type, upsert: false
+    });
+    if (error) throw error;
+    return sb.storage.from('brand-assets').getPublicUrl(path).data.publicUrl;
+  }
+
   async function updateTenant(id, patch) {
     const clean = {};
     ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => {
       if (k in patch) clean[k] = Math.max(0, Math.round(Number(patch[k]) || 0));
     });
-    ['name', 'pix_key', 'logo_url'].forEach(k => {
-      if (k in patch) clean[k] = String(patch[k] || '').trim() || (k === 'logo_url' ? null : '');
+    ['name', 'pix_key'].forEach(k => {
+      if (k in patch) clean[k] = String(patch[k] || '').trim();
     });
+    if ('logo_url' in patch) {
+      const url = String(patch.logo_url || '').trim();
+      if (url && !/^(https:\/\/|assets\/|data:image\/(png|jpeg|webp);)/.test(url)) throw new Error('Endereço do logo inválido.');
+      clean.logo_url = url || null;
+    }
+    if ('theme' in patch) {
+      const strip = patch.theme && patch.theme.strip;
+      if (strip == null) clean.theme = {};
+      else {
+        if (!Array.isArray(strip) || strip.length < 2 || strip.length > 5 || !strip.every(isHexColor)) {
+          throw new Error('Cores da faixa inválidas.');
+        }
+        clean.theme = { strip: strip.map(c => c.toLowerCase()) };
+      }
+    }
     if ('whatsapp_number' in patch) clean.whatsapp_number = String(patch.whatsapp_number || '').replace(/\D/g, '');
     if ('name' in clean && !clean.name) delete clean.name;
 
@@ -432,6 +474,7 @@ window.OrdersService = (() => {
     getOrder,
     updateOrder,
     uploadOrderImage,
+    uploadTenantLogo,
     getUploadUrl,
     getTenant,
     listTenants,

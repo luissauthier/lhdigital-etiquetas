@@ -150,6 +150,17 @@ begin
     new.domains := old.domains;
     new.active := old.active;
   end if;
+  -- Faixa: lista de 2 a 5 cores #rrggbb (vai direto no CSS do site)
+  if new.theme ? 'strip' and (
+       jsonb_typeof(new.theme->'strip') <> 'array'
+       or jsonb_array_length(new.theme->'strip') not between 2 and 5
+       or exists (select 1 from jsonb_array_elements(new.theme->'strip') c
+                  where jsonb_typeof(c) <> 'string' or (c #>> '{}') !~ '^#[0-9a-fA-F]{6}$')) then
+    raise exception 'Cores da faixa inválidas';
+  end if;
+  if new.logo_url is not null and new.logo_url !~ '^(https://|assets/)' then
+    raise exception 'Endereço do logo inválido';
+  end if;
   new.updated_at := now();
   return new;
 end;
@@ -219,6 +230,31 @@ drop policy if exists order_uploads_select on storage.objects;
 create policy order_uploads_select on storage.objects
   for select to authenticated
   using (bucket_id = 'order-uploads' and public.is_admin());
+
+-- Bucket PÚBLICO de marca (logos das lojas). Qualquer um vê (é o logo do site);
+-- só o admin da loja envia/troca/apaga, e só dentro da pasta da loja: <loja>/arquivo.
+-- Sem SVG (pode carregar script); até 1 MB.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('brand-assets', 'brand-assets', true, 1048576, array['image/png','image/jpeg','image/webp'])
+on conflict (id) do update
+  set public = true,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists brand_assets_insert on storage.objects;
+create policy brand_assets_insert on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'brand-assets' and public.admin_manages(split_part(name, '/', 1)));
+
+drop policy if exists brand_assets_update on storage.objects;
+create policy brand_assets_update on storage.objects
+  for update to authenticated
+  using (bucket_id = 'brand-assets' and public.admin_manages(split_part(name, '/', 1)));
+
+drop policy if exists brand_assets_delete on storage.objects;
+create policy brand_assets_delete on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'brand-assets' and public.admin_manages(split_part(name, '/', 1)));
 
 /* ---------------- Criação de pedido ---------------- */
 

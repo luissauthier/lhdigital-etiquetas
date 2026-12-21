@@ -42,6 +42,8 @@ Um código e um Supabase para várias lojas (`lhdigital`, `centergraf`, …).
   - admin de uma loja = só os pedidos dela (a gráfica não vê os pedidos da lhdigital;
     o super-admin baixa o PDF e envia para a gráfica)
   - parceiro = só os próprios pedidos; o pedido dele vai para a loja dele, em qualquer domínio
+- **Logo e cores da faixa:** no **Admin → Loja**, seção "Aparência" (logo PNG/JPG/WEBP até 1 MB, de 2 a 5 cores).
+  O logo vai para o bucket público `brand-assets/<loja>/`; sem logo salvo, usa o padrão de `js/config.js`.
 - **Parceiros:** cadastrados no **Admin → Parceiros da loja** (nome, e-mail, preço próprio por cartela;
   vazio = preço da loja). Acesso: criar o usuário no Supabase (Authentication → Add user, mesmo e-mail,
   "Auto Confirm") — ele é ligado ao parceiro automaticamente pelo e-mail.

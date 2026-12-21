@@ -263,3 +263,14 @@ a.product-card:hover {
 
 .btn.btn-danger { color: #fca5a5; border-color: rgba(252,165,165,.35); }
 .pill-status.cancelado { color: #fca5a5; border-color: rgba(252,165,165,.35); }
+
+.settings-sub { margin: 18px 0 8px; font-size: 1rem; }
+.brand-preview { border: 1px solid rgba(255,255,255,.12); border-radius: 10px; overflow: hidden; background: #0b1220; }
+.brand-preview-strip { height: 6px; background: var(--brand-strip); }
+.brand-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; min-height: 56px; }
+.brand-preview-bar img { max-height: 40px; max-width: 180px; display: block; }
+.logo-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.strip-colors { display: flex; gap: 10px; flex-wrap: wrap; }
+.strip-color { display: flex; align-items: center; gap: 4px; }
+.strip-color input[type=color] { width: 44px; height: 34px; padding: 2px; border-radius: 6px; cursor: pointer; }
+.strip-color button { background: none; border: 0; color: #fca5a5; cursor: pointer; font-size: 1.1rem; padding: 0 4px; }

@@ -99,14 +99,16 @@ window.Site = (() => {
     if (!cfg) return;
     const info = cfg.BRAND_INFO || {};
     const name = (b && b.name) || info.name || 'lhdigital';
-    const logo = (b && b.logo_url) || info.logo || null;
-    const strip = (b && b.theme && b.theme.strip) || info.strip;
+    const safeLogo = (u) => (typeof u === 'string' && /^(https:\/\/|assets\/|data:image\/(png|jpeg|webp);)/.test(u) ? u : null);
+    const okStrip = (a) => Array.isArray(a) && a.length >= 2 && a.every(c => /^#[0-9a-f]{6}$/i.test(c));
+    const logo = safeLogo(b && b.logo_url) || info.logo || null;
+    const strip = (b && b.theme && okStrip(b.theme.strip)) ? b.theme.strip : info.strip;
 
     const link = document.getElementById('brandLogo');
     if (link) {
       link.setAttribute('aria-label', name);
       link.innerHTML = logo
-        ? `<img class="logo" src="${esc(logo)}" alt="${esc(name)}">`
+        ? `<img class="logo" src="${esc(cfg.path ? (/^assets\//.test(logo) ? cfg.path(logo) : logo) : logo)}" alt="${esc(name)}">`
         : `<span class="logo-text">${esc(name)}</span>`;
     }
     if (Array.isArray(strip) && strip.length) {
@@ -284,6 +286,7 @@ window.Site = (() => {
 
   return {
     esc,
+    applyBrand,
     passParams,
     withParams,
     wireMenu,

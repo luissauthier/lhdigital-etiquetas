@@ -218,6 +218,72 @@ document.addEventListener('DOMContentLoaded', async () => {
     settingsTenant.disabled = editable.length < 2;
   }
 
+  /* Aparência: logo e cores da faixa */
+  const logoFile = document.getElementById('logoFile');
+  const stripColors = document.getElementById('stripColors');
+  const previewStrip = document.getElementById('brandPreviewStrip');
+  const previewLogo = document.getElementById('brandPreviewLogo');
+  const appearance = { logoUrl: null, logoFile: null, logoPreview: null, strip: [] };
+  const defaultsOf = (id) => (cfg.TENANTS && cfg.TENANTS[id]) || {};
+
+  function renderAppearance() {
+    const id = settingsTenant.value;
+    const def = defaultsOf(id);
+    const logo = appearance.logoPreview || appearance.logoUrl || def.logo || null;
+    const name = fName.value || def.name || id;
+    previewLogo.innerHTML = logo
+      ? `<img src="${esc(/^assets\//.test(logo) ? cfg.path(logo) : logo)}" alt="${esc(name)}">`
+      : `<strong>${esc(name)}</strong>`;
+    previewStrip.style.background = `linear-gradient(90deg, ${appearance.strip.join(', ')})`;
+    stripColors.innerHTML = appearance.strip.map((c, i) => `
+      <span class="strip-color">
+        <input type="color" value="${esc(c)}" data-i="${i}" aria-label="Cor ${i + 1}">
+        ${appearance.strip.length > 2 ? `<button type="button" data-rm="${i}" title="Remover cor">×</button>` : ''}
+      </span>`).join('');
+    document.getElementById('btnStripAdd').disabled = appearance.strip.length >= 5;
+  }
+
+  stripColors.addEventListener('input', (e) => {
+    const i = e.target.getAttribute('data-i');
+    if (i === null) return;
+    appearance.strip[+i] = e.target.value;
+    previewStrip.style.background = `linear-gradient(90deg, ${appearance.strip.join(', ')})`;
+  });
+  stripColors.addEventListener('click', (e) => {
+    const i = e.target.getAttribute('data-rm');
+    if (i === null) return;
+    appearance.strip.splice(+i, 1);
+    renderAppearance();
+  });
+  document.getElementById('btnStripAdd').addEventListener('click', () => {
+    if (appearance.strip.length < 5) appearance.strip.push('#ffffff');
+    renderAppearance();
+  });
+  document.getElementById('btnStripDefault').addEventListener('click', () => {
+    appearance.strip = [...(defaultsOf(settingsTenant.value).strip || ['#f6e64b', '#37a9e1', '#f05397'])];
+    renderAppearance();
+  });
+  document.getElementById('btnLogoDefault').addEventListener('click', () => {
+    appearance.logoUrl = null; appearance.logoFile = null; appearance.logoPreview = null;
+    logoFile.value = '';
+    renderAppearance();
+  });
+  logoFile.addEventListener('change', () => {
+    const f = logoFile.files[0];
+    if (!f) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type) || f.size > 1024 * 1024) {
+      settingsStatus.textContent = 'Logo: use PNG, JPG ou WEBP de até 1 MB.';
+      logoFile.value = '';
+      return;
+    }
+    appearance.logoFile = f;
+    if (appearance.logoPreview) URL.revokeObjectURL(appearance.logoPreview);
+    appearance.logoPreview = URL.createObjectURL(f);
+    settingsStatus.textContent = 'Logo novo: clique em Salvar para publicar.';
+    renderAppearance();
+  });
+  fName.addEventListener('input', renderAppearance);
+
   async function loadSettings() {
     const id = settingsTenant.value;
     if (!id) return;
@@ -226,6 +292,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     fWhats.value = t.whatsapp_number || '';
     Object.entries(fPrice).forEach(([k, input]) => { input.value = centsToInput(t[k]); });
     fPix.value = t.pix_key || '';
+    appearance.logoUrl = t.logo_url || null;
+    appearance.logoFile = null;
+    if (appearance.logoPreview) URL.revokeObjectURL(appearance.logoPreview);
+    appearance.logoPreview = null;
+    logoFile.value = '';
+    const savedStrip = t.theme && Array.isArray(t.theme.strip) ? t.theme.strip : null;
+    appearance.strip = [...(savedStrip || defaultsOf(id).strip || ['#f6e64b', '#37a9e1', '#f05397'])];
+    renderAppearance();
     settingsStatus.textContent = '';
     const semPreco = !t.price_mix_cents && !t.price_p_cents && !t.price_g_cents;
     if (semPreco) document.getElementById('settingsCard').open = true;
@@ -332,9 +406,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     settingsStatus.textContent = 'Salvando…';
     try {
-      const patch = { name: fName.value, whatsapp_number: fWhats.value, pix_key: fPix.value };
+      const id = settingsTenant.value;
+      if (appearance.logoFile) {
+        settingsStatus.textContent = 'Enviando logo…';
+        appearance.logoUrl = await OrdersService.uploadTenantLogo(id, appearance.logoFile);
+      }
+      const def = defaultsOf(id);
+      const sameAsDefault = def.strip && def.strip.join() === appearance.strip.join();
+      const patch = {
+        name: fName.value, whatsapp_number: fWhats.value, pix_key: fPix.value,
+        logo_url: appearance.logoUrl,
+        theme: sameAsDefault ? null : { strip: appearance.strip }
+      };
       Object.entries(fPrice).forEach(([k, input]) => { patch[k] = inputToCents(input.value); });
-      await OrdersService.updateTenant(settingsTenant.value, patch);
+      const saved = await OrdersService.updateTenant(id, patch);
+      if (id === cfg.TENANT && window.Site && Site.applyBrand) Site.applyBrand(saved);
       tenants = await OrdersService.listTenants();
       fillTenantOptions();
       await loadSettings();
