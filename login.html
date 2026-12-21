@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>lhdigital — Login</title>
+  <link rel="icon" href="assets/favicon.ico" type="image/png">
+  <meta name="theme-color" content="#0f1220">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/home.css">
+</head>
+<body data-page="login">
+  <header class="site-header" id="siteHeader"></header>
+
+  <main>
+    <section class="login-box">
+      <h1>Login</h1>
+      <p>Acesse como admin ou papelaria parceira.</p>
+      <form id="loginForm">
+        <label for="email">E-mail</label>
+        <input id="email" type="email" required autocomplete="username" placeholder="seu@email.com">
+        <label for="password">Senha</label>
+        <input id="password" type="password" required autocomplete="current-password">
+        <div class="btns" style="margin-top:16px">
+          <button class="btn whats" type="submit">Entrar</button>
+        </div>
+        <p id="loginError" style="color:#fca5a5;font-size:13px;margin-top:10px"></p>
+      </form>
+      <div class="demo-hint" id="demoHint" hidden>
+        Demo sem Supabase:<br>
+        Admin: <code>admin@lhdigital.local</code> / <code>admin123</code><br>
+        Parceiro: <code>parceiro@lhdigital.local</code> / <code>parceiro123</code>
+      </div>
+    </section>
+  </main>
+
+  <footer>© lhdigital — etiquetas escolares</footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/orders-service.js"></script>
+  <script src="js/site.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const cfg = window.APP_CONFIG;
+      const err = document.getElementById('loginError');
+      const form = document.getElementById('loginForm');
+
+      if (!OrdersService.usingSupabase()) document.getElementById('demoHint').hidden = false;
+
+      const qs = new URLSearchParams(location.search);
+      const next = qs.get('next');
+
+      function goAfterLogin(role) {
+        if (next === 'admin' && role === 'admin') return cfg.path('admin.html');
+        if (next === 'parceiro' && role === 'partner') return cfg.path('parceiro.html');
+        if (role === 'admin') return cfg.path('admin.html');
+        if (role === 'partner') return cfg.path('parceiro.html');
+        return cfg.path('');
+      }
+
+      // Já logado? manda pro painel
+      try {
+        const u = await OrdersService.currentUser();
+        if (u?.role === 'admin' || u?.role === 'partner') {
+          location.replace(goAfterLogin(u.role));
+        }
+      } catch { /* ignore */ }
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        try {
+          await OrdersService.signIn(
+            document.getElementById('email').value.trim(),
+            document.getElementById('password').value
+          );
+          const u = await OrdersService.currentUser();
+          if (u?.role === 'admin' || u?.role === 'partner') {
+            location.href = goAfterLogin(u.role);
+          } else {
+            err.textContent = 'Conta sem permissão de admin ou parceiro.';
+            await OrdersService.signOut();
+          }
+        } catch (ex) {
+          err.textContent = ex.message || 'Falha no login';
+        }
+      });
+    });
+  </script>
+</body>
+</html>

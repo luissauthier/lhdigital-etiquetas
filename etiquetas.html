@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>lhdigital — Pedido de etiquetas escolares</title>
+  <link rel="icon" href="assets/favicon.ico" type="image/png">
+  <meta name="description" content="Personalize etiquetas P e G, escolha o tema e confirme o pedido.">
+  <meta name="theme-color" content="#0f1220">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/simulador.css">
+  <link rel="stylesheet" href="css/home.css">
+</head>
+<body data-page="etiquetas">
+  <header class="site-header" id="siteHeader"></header>
+
+  <main>
+    <section class="hero">
+      <h1>Etiquetas escolares</h1>
+      <p>Personalize, confira a prévia e confirme o pedido. A produção gera o PDF na faca padrão.</p>
+    </section>
+
+    <nav class="product-tabs" aria-label="Seções do produto">
+      <a class="tab active" href="#personalizar" id="tabPersonalizar">Personalizar</a>
+      <a class="tab" data-nav="catalogo" id="tabCatalogo">Catálogo</a>
+    </nav>
+
+    <section class="product-layout" id="personalizar">
+      <div class="product-preview">
+        <h2>Prévia</h2>
+        <p class="tag">Proporções reais: P = 40×10 mm • G = 75×40 mm</p>
+        <div class="preview-stack">
+          <div class="preview-item">
+            <p class="tag">Modelo P (40×10 mm)</p>
+            <canvas id="canvasP" width="400" height="100"></canvas>
+          </div>
+          <div class="preview-item">
+            <p class="tag">Modelo G (75×40 mm)</p>
+            <canvas id="canvasG" width="750" height="400"></canvas>
+          </div>
+        </div>
+        <div class="preview-hint">
+          Os tamanhos da fonte e da imagem poderão ser ajustados na versão final.
+        </div>
+      </div>
+
+      <div class="product-config">
+        <h2>Monte o pedido</h2>
+
+        <div class="row field-extra">
+          <div style="grid-column:span 12;">
+            <label for="clienteNome">Nome do cliente (opcional)</label>
+            <input id="clienteNome" type="text" placeholder="Ex.: Maria — Papelaria Centro" maxlength="80">
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:12px">
+          <div style="grid-column:span 9;">
+            <label for="nome">Nome na etiqueta</label>
+            <input id="nome" type="text" placeholder="Ex.: João Medeiros da Silva" maxlength="48"
+              value="João Medeiros da Silva" autocomplete="name">
+          </div>
+          <div style="grid-column:span 3;">
+            <label for="corUnica">Cor (texto + borda)</label>
+            <input id="corUnica" type="color" value="#0000FF">
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:12px">
+          <div style="grid-column:span 6;">
+            <label style="display:flex;align-items:center;gap:8px;white-space:normal;">
+              <input id="chkTextos" type="checkbox">
+              Textos diferentes (P e G)
+            </label>
+          </div>
+          <div style="grid-column:span 6;">
+            <label style="display:flex;align-items:center;gap:8px;white-space:normal;">
+              <input id="chkFixarCor" type="checkbox">
+              Fixar cor ao trocar personagem
+            </label>
+          </div>
+        </div>
+
+        <div id="wrapNomeG" class="row" style="margin-top:12px; display:none">
+          <div style="grid-column:span 12;">
+            <label for="nomeG">Texto da etiqueta G (75×40 mm)</label>
+            <input id="nomeG" type="text" placeholder="Ex.: João Medeiros da Silva" maxlength="60"
+              value="João Medeiros da Silva">
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:12px">
+          <div style="grid-column:span 8;">
+            <label for="cartela">Tipo de cartela</label>
+            <select id="cartela">
+              <option value="A3 MIX">A3 MIX (120 P + 12 G)</option>
+              <option value="A3 P">A3 P (225 P)</option>
+              <option value="A3 G">A3 G (27 G)</option>
+            </select>
+          </div>
+          <div style="grid-column:span 4;">
+            <label>Valor</label>
+            <div id="valorPedido" class="price-display" aria-live="polite">—</div>
+          </div>
+        </div>
+
+        <div style="margin-top:20px">
+          <label>Escolha um personagem</label>
+          <div class="tag">Ou use o catálogo para escolher um tema e voltar já preenchido.</div>
+          <div class="gallery-wrap">
+            <div id="galeria" class="gallery"></div>
+          </div>
+        </div>
+
+        <input id="imgUpload" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+
+        <div class="note" style="margin-top:14px">
+          <strong>Imagem própria:</strong> selecione <strong>Minha imagem</strong> e envie o arquivo
+          (até 5 MB, ideal 800×800 px).
+        </div>
+
+        <div class="order-summary" id="orderSummary">
+          Confira a prévia e clique em <strong>Confirmar pedido</strong>.
+          O pedido será registrado e você poderá enviar a mensagem pelo WhatsApp.
+        </div>
+
+        <div class="btns" style="margin-top:24px">
+          <button id="btnWhats" class="btn whats" type="button">Confirmar pedido</button>
+          <button id="btnDownload" class="btn secondary" type="button">Baixar prévia (PNG)</button>
+          <button id="btnReset" class="btn secondary" type="button">Resetar</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="duvidas" class="info-section">
+      <h2>Dúvidas, personalizações e cuidados</h2>
+      <div class="info">
+        <div class="note">
+          <strong>Papelarias:</strong> formalize o pedido aqui com o nome do cliente.
+          O PDF de produção é gerado no admin <span data-brand>lhdigital</span>.
+        </div>
+        <div class="note">
+          <strong>Cuidados com o adesivo:</strong> manter em local seco e arejado. Evite calor e umidade excessivos.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>© lhdigital — etiquetas escolares</footer>
+
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/orders-service.js"></script>
+  <script src="js/site.js"></script>
+  <script src="js/catalog.js"></script>
+  <script src="js/labelLayout.js"></script>
+  <script src="js/previewCanvas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

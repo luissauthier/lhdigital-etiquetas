@@ -1,0 +1,452 @@
+/* Pedidos: Supabase quando configurado; senão localStorage (demo Pages). */
+window.OrdersService = (() => {
+  const LS_ORDERS = 'lhdigital_orders_v1';
+  const LS_PARTNERS = 'lhdigital_partners_v1';
+  const LS_SESSION = 'lhdigital_session_v1';
+
+  function cfg() { return window.APP_CONFIG; }
+
+  function client() {
+    if (!cfg().supabaseConfigured()) return null;
+    if (!window.__sb && window.supabase) {
+      window.__sb = window.supabase.createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY);
+    }
+    return window.__sb || null;
+  }
+
+  function genOrderNumber() {
+    const d = new Date();
+    const y = d.getFullYear().toString().slice(-2);
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const r = Math.floor(Math.random() * 9000) + 1000;
+    return `LH${y}${m}${day}-${r}`;
+  }
+
+  function readLS(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeLS(key, val) {
+    localStorage.setItem(key, JSON.stringify(val));
+  }
+
+  /* ---- Lojas (tenants): marca, WhatsApp, Pix e preço por cartela ---- */
+
+  const LS_TENANTS = 'lhdigital_tenants_v1';
+  const TENANT_FIELDS = ['name', 'logo_url', 'whatsapp_number', 'pix_key',
+    'price_mix_cents', 'price_p_cents', 'price_g_cents'];
+  const tenantCache = new Map();
+
+  function demoTenants() {
+    let list = readLS(LS_TENANTS, null);
+    if (!list) {
+      list = Object.entries(cfg().TENANTS).map(([id, t]) => ({
+        id, name: t.name, active: true, logo_url: null,
+        whatsapp_number: t.whatsapp || '', pix_key: '',
+        price_mix_cents: 0, price_p_cents: 0, price_g_cents: 0
+      }));
+      writeLS(LS_TENANTS, list);
+    }
+    return list;
+  }
+
+  function withDefaults(id, row) {
+    const t = cfg().TENANTS[id] || {};
+    return {
+      id,
+      name: t.name || id,
+      logo_url: null,
+      whatsapp_number: t.whatsapp || '',
+      pix_key: '',
+      price_mix_cents: 0,
+      price_p_cents: 0,
+      price_g_cents: 0,
+      ...(row || {})
+    };
+  }
+
+  // Loja atual do site (ou outra, por id)
+  async function getTenant(id = cfg().TENANT, { fresh = false } = {}) {
+    if (tenantCache.has(id) && !fresh) return tenantCache.get(id);
+    const sb = client();
+    let row = null;
+    if (sb) {
+      const { data, error } = await sb.from('tenants').select('*').eq('id', id).maybeSingle();
+      if (error) throw error;
+      row = data;
+    } else {
+      row = demoTenants().find(t => t.id === id) || null;
+    }
+    const t = withDefaults(id, row);
+    tenantCache.set(id, t);
+    return t;
+  }
+
+  async function listTenants() {
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.from('tenants').select('*').order('name');
+      if (error) throw error;
+      return (data || []).map(r => withDefaults(r.id, r));
+    }
+    return demoTenants().map(r => withDefaults(r.id, r));
+  }
+
+  async function updateTenant(id, patch) {
+    const clean = {};
+    ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => {
+      if (k in patch) clean[k] = Math.max(0, Math.round(Number(patch[k]) || 0));
+    });
+    ['name', 'pix_key', 'logo_url'].forEach(k => {
+      if (k in patch) clean[k] = String(patch[k] || '').trim() || (k === 'logo_url' ? null : '');
+    });
+    if ('whatsapp_number' in patch) clean.whatsapp_number = String(patch.whatsapp_number || '').replace(/\D/g, '');
+    if ('name' in clean && !clean.name) delete clean.name;
+
+    const sb = client();
+    let row;
+    if (sb) {
+      const { data, error } = await sb.from('tenants').update(clean).eq('id', id).select().single();
+      if (error) throw error;
+      row = data;
+    } else {
+      const list = demoTenants();
+      const i = list.findIndex(t => t.id === id);
+      if (i < 0) throw new Error('Loja não encontrada');
+      list[i] = { ...list[i], ...clean };
+      writeLS(LS_TENANTS, list);
+      row = list[i];
+    }
+    const t = withDefaults(id, row);
+    tenantCache.set(id, t);
+    return t;
+  }
+
+  function priceForCartela(tenant, cartela) {
+    if (!tenant) return 0;
+    if (cartela === 'A3 MIX') return tenant.price_mix_cents || 0;
+    if (cartela === 'A3 P') return tenant.price_p_cents || 0;
+    if (cartela === 'A3 G') return tenant.price_g_cents || 0;
+    return 0;
+  }
+
+  /* ---- Pedidos ---- */
+
+  // Supabase: pedido entra pela função create_order (preço, nº, status e parceiro definidos no servidor).
+  async function createOrder(payload) {
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.rpc('create_order', {
+        p_tenant: cfg().TENANT,
+        p_customer_name: payload.customer_name || null,
+        p_texto_p: payload.texto_p || '',
+        p_texto_g: payload.texto_g || '',
+        p_cartela: payload.cartela || '',
+        p_cor: payload.cor || '',
+        p_personagem_id: payload.personagem_id || null,
+        p_personagem_nome: payload.personagem_nome || '',
+        p_image_path: payload.image_path || null
+      });
+      if (error) throw error;
+      return { ...payload, ...data, status: 'aberto' };
+    }
+
+    // Demo (localStorage)
+    const user = demoSession();
+    const partner = user?.role === 'partner'
+      ? ensureDemoPartners().find(p => p.id === user.partner_id) : null;
+    const tenantId = partner?.tenant_id || cfg().TENANT;
+    const tenant = await getTenant(tenantId, { fresh: true });
+    const order = {
+      id: crypto.randomUUID(),
+      order_number: genOrderNumber(),
+      status: 'aberto',
+      customer_name: payload.customer_name || null,
+      texto_p: payload.texto_p || '',
+      texto_g: payload.texto_g || '',
+      cartela: payload.cartela || '',
+      cor: payload.cor || '',
+      personagem_id: payload.personagem_id || null,
+      personagem_nome: payload.personagem_nome || '',
+      image_path: payload.image_path || null,
+      amount_cents: effectivePrice(tenant, partner, payload.cartela),
+      partner_id: partner ? partner.id : null,
+      tenant_id: tenantId,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    const list = readLS(LS_ORDERS, []);
+    list.unshift(order);
+    writeLS(LS_ORDERS, list);
+    return order;
+  }
+
+  async function listOrders({ partnerId = null, status = null, tenantId = null } = {}) {
+    const sb = client();
+    if (sb) {
+      let q = sb.from('orders').select('*').order('created_at', { ascending: false });
+      if (partnerId) q = q.eq('partner_id', partnerId);
+      if (status) q = q.eq('status', status);
+      if (tenantId) q = q.eq('tenant_id', tenantId);
+      const { data, error } = await q;
+      if (error) throw error;
+      return data || [];
+    }
+
+    let list = readLS(LS_ORDERS, []);
+    if (partnerId) list = list.filter(o => o.partner_id === partnerId);
+    if (status) list = list.filter(o => o.status === status);
+    if (tenantId) list = list.filter(o => (o.tenant_id || 'lhdigital') === tenantId);
+    return list;
+  }
+
+  async function getOrder(id) {
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.from('orders').select('*').eq('id', id).single();
+      if (error) throw error;
+      return data;
+    }
+    return readLS(LS_ORDERS, []).find(o => o.id === id) || null;
+  }
+
+  async function updateOrder(id, patch) {
+    const updated = { ...patch, updated_at: new Date().toISOString() };
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.from('orders').update(updated).eq('id', id).select().single();
+      if (error) throw error;
+      return data;
+    }
+    const list = readLS(LS_ORDERS, []);
+    const i = list.findIndex(o => o.id === id);
+    if (i < 0) throw new Error('Pedido não encontrado');
+    list[i] = { ...list[i], ...updated };
+    writeLS(LS_ORDERS, list);
+    return list[i];
+  }
+
+  const UPLOAD_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+
+  // Retorna o path salvo no pedido. Demo: data URL (fica no localStorage).
+  async function uploadOrderImage(file) {
+    if (!file) return null;
+    const sb = client();
+    if (!sb) {
+      return await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(new Error('Falha ao ler a imagem.'));
+        fr.readAsDataURL(file);
+      });
+    }
+    const ext = UPLOAD_EXT[file.type];
+    if (!ext) throw new Error('Formato de imagem não suportado (use PNG, JPG ou WEBP).');
+    const path = `uploads/${crypto.randomUUID()}.${ext}`;
+    const { error } = await sb.storage.from('order-uploads').upload(path, file, {
+      cacheControl: '3600',
+      contentType: file.type,
+      upsert: false
+    });
+    if (error) throw error;
+    return path;
+  }
+
+  // Bucket privado: só admin consegue gerar a URL (assinada, 10 min).
+  async function getUploadUrl(path) {
+    if (!path) return null;
+    if (path.startsWith('data:')) return path;
+    const sb = client();
+    if (!sb) return null;
+    const { data, error } = await sb.storage.from('order-uploads').createSignedUrl(path, 600);
+    if (error) throw error;
+    return data?.signedUrl || null;
+  }
+
+  /* ---- Auth / roles (admin & parceiro) ---- */
+
+  function demoSession() {
+    return readLS(LS_SESSION, null);
+  }
+
+  function setDemoSession(session) {
+    if (!session) localStorage.removeItem(LS_SESSION);
+    else writeLS(LS_SESSION, session);
+  }
+
+  async function signIn(email, password) {
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      return data.session;
+    }
+    // Demo: admin@lhdigital.local / admin123 | parceiro@lhdigital.local / parceiro123
+    const partners = ensureDemoPartners();
+    if (email === 'admin@lhdigital.local' && password === 'admin123') {
+      const s = { role: 'admin', email, partner_id: null, tenant_id: null, is_super: true };
+      setDemoSession(s);
+      return s;
+    }
+    const p = partners.find(x => x.email === email && x.password === password && x.active);
+    if (p) {
+      const s = { role: 'partner', email, partner_id: p.id, partner_name: p.name, tenant_id: p.tenant_id };
+      setDemoSession(s);
+      return s;
+    }
+    throw new Error('E-mail ou senha inválidos (modo demo).');
+  }
+
+  async function signOut() {
+    const sb = client();
+    if (sb) await sb.auth.signOut();
+    setDemoSession(null);
+  }
+
+  async function currentUser() {
+    const sb = client();
+    if (sb) {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return null;
+      const { data: admin } = await sb.from('admins').select('user_id, tenant_id').eq('user_id', session.user.id).maybeSingle();
+      if (admin) {
+        return {
+          role: 'admin', email: session.user.email, user_id: session.user.id, partner_id: null,
+          tenant_id: admin.tenant_id || null, is_super: !admin.tenant_id
+        };
+      }
+      const { data: partner } = await sb.from('partners').select('*').eq('user_id', session.user.id).maybeSingle();
+      if (partner) {
+        return {
+          role: 'partner', email: session.user.email, user_id: session.user.id,
+          partner_id: partner.id, partner_name: partner.name, tenant_id: partner.tenant_id
+        };
+      }
+      return { role: 'user', email: session.user.email, user_id: session.user.id };
+    }
+    return demoSession();
+  }
+
+  function ensureDemoPartners() {
+    let list = readLS(LS_PARTNERS, null);
+    if (!list) {
+      list = [{
+        id: '00000000-0000-4000-8000-000000000001',
+        name: 'Papelaria Demo',
+        email: 'parceiro@lhdigital.local',
+        password: 'parceiro123',
+        tenant_id: 'lhdigital',
+        active: true
+      }];
+      writeLS(LS_PARTNERS, list);
+    }
+    return list;
+  }
+
+  async function listPartners({ tenantId = null } = {}) {
+    const sb = client();
+    if (sb) {
+      let q = sb.from('partners').select('*').order('name');
+      if (tenantId) q = q.eq('tenant_id', tenantId);
+      const { data, error } = await q;
+      if (error) throw error;
+      return data || [];
+    }
+    let list = ensureDemoPartners().map(({ password, ...rest }) => rest);
+    if (tenantId) list = list.filter(p => p.tenant_id === tenantId);
+    return list.sort((x, y) => x.name.localeCompare(y.name));
+  }
+
+  // Admin: cria (id vazio) ou edita parceiro. Preço null = usa o preço da loja.
+  async function savePartner(p) {
+    const priceOrNull = (v) => (v === null || v === undefined || v === '' ? null : Math.max(0, Math.round(Number(v) || 0)));
+    const args = {
+      p_id: p.id || null,
+      p_tenant: p.tenant_id,
+      p_name: String(p.name || '').trim(),
+      p_email: String(p.email || '').trim().toLowerCase() || null,
+      p_active: p.active !== false,
+      p_price_mix_cents: priceOrNull(p.price_mix_cents),
+      p_price_p_cents: priceOrNull(p.price_p_cents),
+      p_price_g_cents: priceOrNull(p.price_g_cents)
+    };
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.rpc('admin_save_partner', args);
+      if (error) throw error;
+      return data;
+    }
+    if (!args.p_name) throw new Error('Informe o nome do parceiro');
+    const list = ensureDemoPartners();
+    const row = {
+      tenant_id: args.p_tenant, name: args.p_name, email: args.p_email, active: args.p_active,
+      price_mix_cents: args.p_price_mix_cents, price_p_cents: args.p_price_p_cents, price_g_cents: args.p_price_g_cents
+    };
+    if (args.p_id) {
+      const i = list.findIndex(x => x.id === args.p_id);
+      if (i < 0) throw new Error('Parceiro não encontrado');
+      list[i] = { ...list[i], ...row };
+    } else {
+      list.push({ id: crypto.randomUUID(), password: 'parceiro123', ...row });
+    }
+    writeLS(LS_PARTNERS, list);
+    return row;
+  }
+
+  // Parceiro logado (para preço próprio no simulador)
+  async function myPartner() {
+    const user = await currentUser().catch(() => null);
+    if (!user || user.role !== 'partner') return null;
+    const sb = client();
+    if (sb) {
+      const { data } = await sb.from('partners').select('*').eq('id', user.partner_id).maybeSingle();
+      return data || null;
+    }
+    return ensureDemoPartners().find(p => p.id === user.partner_id) || null;
+  }
+
+  // Preço efetivo: preço do parceiro (se definido) senão o da loja
+  function effectivePrice(tenant, partner, cartela) {
+    const key = cartela === 'A3 MIX' ? 'price_mix_cents' : cartela === 'A3 P' ? 'price_p_cents' : cartela === 'A3 G' ? 'price_g_cents' : null;
+    if (!key) return 0;
+    const own = partner ? partner[key] : null;
+    return (own !== null && own !== undefined) ? own : (tenant?.[key] || 0);
+  }
+
+  async function partnerBalanceCents(partnerId) {
+    const orders = await listOrders({ partnerId });
+    return orders
+      .filter(o => o.status !== 'cancelado' && o.status !== 'pago')
+      .reduce((sum, o) => sum + (o.amount_cents || 0), 0);
+  }
+
+  return {
+    createOrder,
+    listOrders,
+    getOrder,
+    updateOrder,
+    uploadOrderImage,
+    getUploadUrl,
+    getTenant,
+    listTenants,
+    updateTenant,
+    priceForCartela,
+    signIn,
+    signOut,
+    currentUser,
+    listPartners,
+    savePartner,
+    myPartner,
+    effectivePrice,
+    partnerBalanceCents,
+    genOrderNumber,
+    ensureDemoPartners,
+    usingSupabase: () => Boolean(client())
+  };
+})();

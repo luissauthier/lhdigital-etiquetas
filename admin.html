@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>lhdigital — Admin</title>
+  <link rel="icon" href="assets/favicon.ico" type="image/png">
+  <meta name="theme-color" content="#0f1220">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/simulador.css">
+  <link rel="stylesheet" href="css/home.css">
+</head>
+<body data-page="admin">
+  <header class="site-header" id="siteHeader"></header>
+
+  <main class="admin-layout">
+    <section id="appView">
+      <div class="admin-toolbar">
+        <div>
+          <h1 style="margin:0;font-size:22px">Pedidos</h1>
+          <p class="tag" style="margin:6px 0 0">Gere o PDF da arte a partir dos dados salvos. <span class="pill-status" id="modeBadge">—</span></p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <select id="filterTenant" aria-label="Filtrar loja" hidden></select>
+          <select id="filterStatus" aria-label="Filtrar status">
+            <option value="">Todos</option>
+            <option value="aberto">Aberto</option>
+            <option value="produzindo">Produzindo</option>
+            <option value="entregue">Entregue</option>
+            <option value="pago">Pago</option>
+            <option value="cancelado">Cancelado</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="card settings-card" id="settingsCard">
+        <summary>Loja: preços, Pix e WhatsApp</summary>
+        <form id="settingsForm">
+          <div class="settings-grid">
+            <div><label for="settingsTenant">Loja</label><select id="settingsTenant"></select></div>
+            <div><label for="tenantName">Nome exibido</label><input id="tenantName" type="text" maxlength="60"></div>
+            <div><label for="tenantWhats">WhatsApp (com DDI/DDD)</label><input id="tenantWhats" type="text" inputmode="tel" placeholder="5551999999999"></div>
+            <div><label for="priceMix">A3 MIX (R$)</label><input id="priceMix" type="text" inputmode="decimal" placeholder="0,00"></div>
+            <div><label for="priceP">A3 P (R$)</label><input id="priceP" type="text" inputmode="decimal" placeholder="0,00"></div>
+            <div><label for="priceG">A3 G (R$)</label><input id="priceG" type="text" inputmode="decimal" placeholder="0,00"></div>
+            <div class="span-all"><label for="pixKeyInput">Chave Pix</label><input id="pixKeyInput" type="text" maxlength="140" placeholder="CNPJ, e-mail, telefone ou chave aleatória"></div>
+          </div>
+          <div class="btns" style="margin-top:12px;display:flex;gap:10px;align-items:center">
+            <button type="submit" class="btn whats">Salvar</button>
+            <span class="tag" id="settingsStatus"></span>
+          </div>
+          <p class="tag" style="margin-top:8px">O preço é gravado no pedido no momento da compra; mudar aqui não altera pedidos antigos.</p>
+        </form>
+      </details>
+
+      <details class="card settings-card" id="partnersCard">
+        <summary>Parceiros da loja <span id="partnersTenantName"></span></summary>
+        <p class="tag" style="margin-top:10px">Papelarias/livrarias que pedem pelo site. Preço vazio = usa o preço da loja.
+          Para dar acesso, crie o usuário no Supabase (Authentication → Add user, com o mesmo e-mail e "Auto Confirm").</p>
+        <div style="overflow-x:auto">
+          <table class="orders-table">
+            <thead><tr><th>Nome</th><th>E-mail</th><th>Acesso</th><th>MIX</th><th>P</th><th>G</th><th>Status</th></tr></thead>
+            <tbody id="partnersBody"></tbody>
+          </table>
+        </div>
+        <form id="partnerForm" style="margin-top:14px">
+          <input type="hidden" id="partnerId">
+          <div class="settings-grid">
+            <div><label for="partnerName">Nome</label><input id="partnerName" type="text" maxlength="80" required></div>
+            <div><label for="partnerEmail">E-mail de acesso</label><input id="partnerEmail" type="email" maxlength="120" placeholder="opcional"></div>
+            <div><label for="partnerMix">A3 MIX (R$)</label><input id="partnerMix" type="text" inputmode="decimal" placeholder="preço da loja"></div>
+            <div><label for="partnerP">A3 P (R$)</label><input id="partnerP" type="text" inputmode="decimal" placeholder="preço da loja"></div>
+            <div><label for="partnerG">A3 G (R$)</label><input id="partnerG" type="text" inputmode="decimal" placeholder="preço da loja"></div>
+            <div><label for="partnerActive">Status</label>
+              <select id="partnerActive"><option value="1">Ativo</option><option value="0">Inativo</option></select></div>
+          </div>
+          <div class="btns" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button type="submit" class="btn whats" id="btnPartnerSave">Adicionar parceiro</button>
+            <button type="button" class="btn secondary" id="btnPartnerNew">Novo</button>
+            <span class="tag" id="partnerStatus"></span>
+          </div>
+        </form>
+      </details>
+
+      <div style="overflow-x:auto;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:8px">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th>Nº</th>
+              <th>Loja</th>
+              <th>Cliente</th>
+              <th>Tema</th>
+              <th>Nome etiqueta</th>
+              <th>Status</th>
+              <th>Valor</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+      </div>
+
+      <div id="orderDetail" class="card" style="margin-top:8px">
+        <p class="note">Selecione um pedido na lista.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>© lhdigital — admin</footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://unpkg.com/opentype.js@1.3.4/dist/opentype.min.js"></script>
+  <script src="js/config.js?v=6"></script>
+  <script src="js/orders-service.js?v=6"></script>
+  <script src="js/site.js?v=6"></script>
+  <script src="js/catalog.js?v=6"></script>
+  <script src="js/labelLayout.js?v=6"></script>
+  <script src="js/svgGenerator.js?v=6"></script>
+  <script src="js/admin.js?v=6"></script>
+</body>
+</html>

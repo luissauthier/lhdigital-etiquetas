@@ -1,252 +1,49 @@
 <!doctype html>
 <html lang="pt-BR">
-
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>CenterGraf — Simulador de Etiquetas</title>
+  <title>lhdigital — Etiquetas escolares</title>
   <link rel="icon" href="assets/favicon.ico" type="image/png">
-  <meta name="description"
-    content="Simule etiquetas P (40×10 mm) e G (75×40 mm). Escolha personagem e cor única (texto+borda) e envie o pedido no WhatsApp.">
+  <meta name="description" content="Peça etiquetas escolares personalizadas. Catálogo, prévia e pedido online — lhdigital.">
   <meta name="theme-color" content="#0f1220">
   <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/simulador.css">
-
+  <link rel="stylesheet" href="css/home.css">
 </head>
+<body data-page="home">
+  <header class="site-header" id="siteHeader"></header>
 
-<body>
-
-  <header class="site-header">
-    <div class="header-inner">
-
-      <div class="header-left">
-        <img class="logo" src="assets/logo.png" alt="CenterGraf">
-      </div>
-
-      <nav class="header-nav desktop-nav">
-        <a href="/centergraf/" class="active">Simulador</a>
-        <a href="/centergraf/catalogo">Catálogo</a>
-        <a href="/centergraf/#duvidas">Ajuda</a>
-      </nav>
-
-      <div class="header-right desktop-nav">
-        <a href="https://wa.me/555137821165" target="_blank" class="btn whats header-cta">
-          Entre em contato
-        </a>
-      </div>
-
-      <!-- Botão mobile -->
-      <button class="menu-toggle" id="menuToggle" aria-label="Abrir menu">
-        ☰
-      </button>
-
-    </div>
-  </header>
-
-  <!-- Menu lateral -->
-  <div class="mobile-menu" id="mobileMenu">
-    <a href="/centergraf/">Simulador</a>
-    <a href="/centergraf/catalogo">Catálogo</a>
-    <a href="/centergraf/#duvidas">Ajuda</a>
-    <a href="https://wa.me/555137821165" target="_blank" class="btn whats block">
-      Entre em contato
-    </a>
-  </div>
-
-  <div class="menu-overlay" id="menuOverlay"></div>
-
-  <main>
-
-    <!-- HERO -->
-    <section class="hero">
-      <h1>Simulador de etiquetas escolares</h1>
-      <p>
-        Visualize sua etiqueta antes da produção.
-        O ajuste final pode variar conforme impressão e corte.
+  <main class="home">
+    <section class="home-hero">
+      <p class="eyebrow" data-brand>lhdigital</p>
+      <h1>Etiquetas escolares sob medida</h1>
+      <p class="lead">
+        Escolha o tema, personalize o nome e envie o pedido.
+        Ideal para famílias e papelarias parceiras.
       </p>
     </section>
 
-
-    <!-- PRODUTO -->
-    <section class="product-layout">
-
-      <!-- ================= PREVIEW (ESQUERDA) ================= -->
-      <div class="product-preview">
-
-        <h2>Prévia</h2>
-        <p class="tag">Proporções reais: P = 40×10 mm • G = 75×40 mm</p>
-
-        <div class="preview-stack">
-
-          <div class="preview-item">
-            <p class="tag">Modelo P (40×10 mm)</p>
-            <canvas id="canvasP" width="400" height="100"></canvas>
-          </div>
-
-          <div class="preview-item">
-            <p class="tag">Modelo G (75×40 mm)</p>
-            <canvas id="canvasG" width="750" height="400"></canvas>
-          </div>
-
-        </div>
-
-        <div class="preview-hint">
-          Os tamanhos da fonte e da imagem poderão ser ajustados na versão final.
-          Para outras personalizações, entre em contato pelo WhatsApp.
-        </div>
-
+    <section class="product-grid" aria-label="Produtos">
+      <a class="product-card" data-nav="etiquetas">
+        <div class="product-card-badge">Disponível</div>
+        <h2>Etiquetas escolares</h2>
+        <p>Modelos P (lápis/caneta) e G (caderno/livro). Catálogo com dezenas de temas ou a sua imagem.</p>
+        <span class="product-card-cta">Pedir agora →</span>
+      </a>
+      <div class="product-card muted">
+        <div class="product-card-badge">Em breve</div>
+        <h2>Outros adesivos</h2>
+        <p>Formatos padronizados (ex.: redondo 5×5). Mesma lógica de faca e produção.</p>
+        <span class="product-card-cta">Em breve</span>
       </div>
-
-
-
-      <!-- ================= CONFIGURAÇÕES (DIREITA) ================= -->
-      <div class="product-config">
-
-        <h2>Personalize sua etiqueta</h2>
-
-        <!-- Nome + Cor -->
-        <div class="row">
-          <div style="grid-column:span 9;">
-            <label for="nome">Nome na etiqueta</label>
-            <input id="nome" type="text" placeholder="Ex.: João Medeiros da Silva" maxlength="48"
-              value="João Medeiros da Silva" autocomplete="name">
-          </div>
-
-          <div style="grid-column:span 3;">
-            <label for="corUnica">Cor (texto + borda)</label>
-            <input id="corUnica" type="color" value="#0000FF">
-          </div>
-        </div>
-
-
-        <!-- Checkboxes -->
-        <div class="row" style="margin-top:12px">
-          <div style="grid-column:span 6;">
-            <label style="display:flex;align-items:center;gap:8px;">
-              <input id="chkTextos" type="checkbox">
-              Textos diferentes (P e G)
-            </label>
-          </div>
-
-          <div style="grid-column:span 6;">
-            <label style="display:flex;align-items:center;gap:8px;">
-              <input id="chkFixarCor" type="checkbox">
-              Fixar cor ao trocar personagem
-            </label>
-          </div>
-        </div>
-
-
-        <!-- Texto G -->
-        <div id="wrapNomeG" class="row" style="margin-top:12px; display:none">
-          <div style="grid-column:span 12;">
-            <label for="nomeG">Texto da etiqueta G (75×40 mm)</label>
-            <input id="nomeG" type="text" placeholder="Ex.: João Medeiros da Silva" maxlength="60"
-              value="João Medeiros da Silva">
-          </div>
-        </div>
-
-
-        <!-- Cartela -->
-        <div class="row" style="margin-top:12px">
-          <div style="grid-column:span 12;">
-            <label for="cartela">Tipo de cartela</label>
-            <select id="cartela">
-              <option value="A3 MIX">A3 MIX (120 P + 12 G)</option>
-              <option value="A3 P">A3 P (225 P)</option>
-              <option value="A3 G">A3 G (27 G)</option>
-            </select>
-          </div>
-        </div>
-
-
-        <!-- Personagens -->
-        <div style="margin-top:20px">
-          <label>Escolha um personagem</label>
-          <div class="tag">
-            Para modelos personalizados, entre em contato pelo WhatsApp.
-          </div>
-
-          <div class="gallery-wrap">
-            <div id="galeria" class="gallery"></div>
-          </div>
-        </div>
-
-
-        <!-- Upload -->
-        <input id="imgUpload" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
-
-        <div class="note" style="margin-top:14px">
-          <strong>Quer usar sua própria imagem?</strong><br>
-          Selecione o card <strong>Minha imagem</strong> e envie um arquivo.
-          <br>Recomendado: 800×800 px ou maior.
-        </div>
-
-
-        <!-- Botões -->
-        <div class="btns" style="margin-top:24px">
-          <button id="btnWhats" class="btn whats" type="button">
-            Gerar arte e enviar no Whats
-          </button>
-
-          <button id="btnDownload" class="btn secondary" type="button">
-            Baixar prévia (PNG)
-          </button>
-
-          <button id="btnReset" class="btn secondary" type="button">
-            Resetar
-          </button>
-        </div>
-
-      </div>
-
     </section>
-
-
-
-    <!-- ================= INFORMAÇÕES ================= -->
-    <section id="duvidas" class="info-section">
-
-      <h2>Dúvidas, personalizações e cuidados</h2>
-
-      <div class="info">
-        <div class="note">
-          <strong>Outras personalizações:</strong>
-          Trabalhamos com linha própria e temas sob consulta.
-          Fale conosco pelo WhatsApp para cores e variações.
-        </div>
-
-        <div class="note">
-          <strong>Cuidados com o adesivo:</strong>
-          Após a entrega, manter em local seco e arejado.
-          Evite calor e umidade excessivos.
-        </div>
-      </div>
-
-    </section>
-
   </main>
 
-  <footer>© lhdigital — sites personalizados</footer>
+  <footer>© lhdigital — etiquetas escolares</footer>
 
-  <!-- tenta usar Calibri local -->
-  <style>
-    @font-face {
-      font-family: "Calibri";
-      src: local("Calibri Bold"), local("Calibri");
-      font-weight: 700;
-      font-style: normal;
-    }
-  </style>
-
-  <script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-  <script src="https://unpkg.com/svg2pdf.js@2.3.0/dist/svg2pdf.umd.min.js"></script>
-  <script src="https://unpkg.com/opentype.js@latest/dist/opentype.min.js"></script>
-
-  <script src="js/previewCanvas.js"></script>
-  <script src="js/svgGenerator.js"></script>
-  <script src="js/app.js"></script>
-
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/orders-service.js"></script>
+  <script src="js/site.js"></script>
 </body>
-
 </html>

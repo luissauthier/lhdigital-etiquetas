@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>lhdigital — Meu perfil</title>
+  <link rel="icon" href="assets/favicon.ico" type="image/png">
+  <meta name="theme-color" content="#0f1220">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/simulador.css">
+  <link rel="stylesheet" href="css/home.css">
+</head>
+<body data-page="parceiro">
+  <header class="site-header" id="siteHeader"></header>
+
+  <main class="partner-layout">
+    <section id="appView">
+      <div class="admin-toolbar">
+        <div>
+          <h1 style="margin:0;font-size:22px" id="partnerTitle">Meu perfil</h1>
+          <p class="tag" style="margin:6px 0 0">Pedidos, saldo e acerto com a <span data-brand>lhdigital</span>.</p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <a class="btn whats" data-nav="etiquetas">Novo pedido</a>
+        </div>
+      </div>
+
+      <div class="balance-card">
+        <div class="tag">Saldo em aberto (não pagos / não cancelados)</div>
+        <div class="amount" id="balanceAmount">R$ 0,00</div>
+        <div class="tag">Pix (copia e cola)</div>
+        <div class="pix-box" id="pixKey">—</div>
+        <div class="btns" style="margin-top:12px">
+          <button type="button" class="btn secondary" id="btnCopyPix">Copiar chave Pix</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:4px">
+        <h2 style="margin:0 0 8px;font-size:16px">Seus pedidos</h2>
+        <p class="tag" style="margin:0 0 12px">Nome do cliente, tema escolhido, status e valor.</p>
+        <div style="overflow-x:auto">
+          <table class="orders-table">
+            <thead>
+              <tr>
+                <th>Nº</th>
+                <th>Cliente</th>
+                <th>Tema</th>
+                <th>Nome</th>
+                <th>Status</th>
+                <th>Valor</th>
+              </tr>
+            </thead>
+            <tbody id="ordersBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>© lhdigital — parceiros</footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/orders-service.js"></script>
+  <script src="js/site.js"></script>
+  <script src="js/parceiro.js"></script>
+</body>
+</html>

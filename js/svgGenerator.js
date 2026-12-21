@@ -2,17 +2,12 @@
 // Gerador A3 em SVG (ARTE + FACA) baseado nas facas SVG.
 // Requisitos:
 // - /assets/facas/faca_p.svg, faca_g.svg, faca_mix.svg
-// - /assets/fonts/Inter-Bold.ttf (ou outra fonte) para texto em curva (path)
+// - assets/fonts/calibri-bold.ttf para texto em curva (path)
+// - js/labelLayout.js (layout compartilhado com a prévia)
 // - rodar em servidor (http://localhost), não em file://
 
 const SVG_GEN = (() => {
   const MM_PER_PT = 0.3527777778;
-
-  // Medidas reais (faca e arte segura)
-  const SAFE = {
-    P: { wMm: 37.5, hMm: 8.5 },
-    G: { wMm: 72.0, hMm: 37.0 },
-  };
 
   // Para classificar slots (pela largura da faca em mm)
   const CUT = {
@@ -58,10 +53,22 @@ const SVG_GEN = (() => {
 
   async function loadFont(fontUrl = 'assets/fonts/Inter-Bold.ttf') {
     if (cache.font) return cache.font;
+    if (typeof opentype === 'undefined') {
+      throw new Error('opentype.js não carregou. Recarregue a página.');
+    }
     cache.font = await new Promise((resolve, reject) => {
-      opentype.load(fontUrl, (err, font) => (err ? reject(err) : resolve(font)));
+      const t = setTimeout(() => reject(new Error('Timeout ao carregar fonte')), 20000);
+      opentype.load(fontUrl, (err, font) => {
+        clearTimeout(t);
+        if (err) reject(err);
+        else resolve(font);
+      });
     });
     return cache.font;
+  }
+
+  function yieldUi() {
+    return new Promise(r => setTimeout(r, 0));
   }
 
   async function fetchText(url) {
@@ -219,6 +226,23 @@ const SVG_GEN = (() => {
     return out;
   }
 
+  // Todos os <rect> da faca em mm (para desenhar a faca vetorial na pág. 2 do PDF).
+  function extractFacaRectsMm(svgEl, page) {
+    const ox = page.viewBox ? page.viewBox.x : 0;
+    const oy = page.viewBox ? page.viewBox.y : 0;
+    const k = page.unitPerMm;
+    const out = [];
+    svgEl.querySelectorAll('rect').forEach(r => {
+      const n = (a) => parseFloat(r.getAttribute(a));
+      const x = n('x'), y = n('y'), w = n('width'), h = n('height');
+      if (![x, y, w, h].every(isFinite) || w <= 0 || h <= 0) return;
+      const rx = isFinite(n('rx')) ? n('rx') : (isFinite(n('ry')) ? n('ry') : 0);
+      const ry = isFinite(n('ry')) ? n('ry') : rx;
+      out.push({ x: (x - ox) / k, y: (y - oy) / k, w: w / k, h: h / k, rx: rx / k, ry: ry / k });
+    });
+    return out;
+  }
+
   function buildSvgHeader({ viewBox, widthAttr, heightAttr }) {
     // Identidade visual 1:1 com a faca
     const w = widthAttr || '310mm';
@@ -247,90 +271,32 @@ const SVG_GEN = (() => {
       .replaceAll("'", '&apos;');
   }
 
-  function wrapTextLines(font, text, maxWidthUnits, fontSize, letterSpacing = 0) {
-    // Quebra por palavras e limita por largura usando advanceWidth
-    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
-    if (!words.length) return [''];
-
-    const lines = [];
-    let line = '';
-
-    const measure = (t) => {
-      const adv = font.getAdvanceWidth(t, fontSize);
-      // Ajuste simples de letterSpacing (aproximado): (n-1)*ls
-      const extra = letterSpacing ? Math.max(0, t.length - 1) * letterSpacing : 0;
-      return adv + extra;
-    };
-
-    for (const w of words) {
-      const test = line ? `${line} ${w}` : w;
-      if (measure(test) <= maxWidthUnits) {
-        line = test;
-      } else {
-        if (line) lines.push(line);
-        line = w;
-      }
-    }
-    if (line) lines.push(line);
-    return lines;
-  }
-
-  function fitTextToBox(font, text, maxWidthUnits, maxLines, startSize, minSize) {
-    let size = startSize;
-    for (let i = 0; i < 60; i++) {
-      const lines = wrapTextLines(font, text, maxWidthUnits, size);
-      const widest = Math.max(...lines.map(l => font.getAdvanceWidth(l, size)));
-      if (lines.length <= maxLines && widest <= maxWidthUnits) {
-        return { size, lines };
-      }
-      size = Math.max(minSize, size - 1);
-      if (size === minSize) {
-        const lines2 = wrapTextLines(font, text, maxWidthUnits, size).slice(0, maxLines);
-        return { size, lines: lines2 };
-      }
-    }
-    return { size: minSize, lines: [String(text || '')] };
-  }
-
-  function textLinesToPathSvg(font, lines, centerX, centerY, fontSize, color, lineHeight = 1.15) {
-    // Converte cada linha em path usando opentype
-    const paths = [];
-    const lh = fontSize * lineHeight;
-    const totalH = lh * lines.length;
-    const topY = centerY - totalH / 2 + lh * 0.8; // baseline approx
-
-    lines.forEach((ln, i) => {
-      const adv = font.getAdvanceWidth(ln, fontSize);
-      const x = centerX - adv / 2;
-      const y = topY + i * lh;
-
-      const p = font.getPath(ln, x, y, fontSize);
-      const d = p.toPathData(2);
-      paths.push(`<path d="${d}" fill="${color}" />`);
-    });
-
-    return paths.join('\n');
-  }
-
   async function getSlots(tipoCartela) {
     if (cache.slots.has(tipoCartela)) return cache.slots.get(tipoCartela);
 
     const facaUrl = `assets/facas/faca_${tipoCartela.toLowerCase()}.svg`;
     const svgText = await fetchText(facaUrl);
 
+    // Espera 1 frame para o SVG hidden layoutar (getBBox mais estável)
+    await yieldUi();
+
     const { wrap, svgEl } = createHiddenSvgContainer(svgText);
     try {
       // Garante que exista viewBox para getBBox ficar coerente
       if (!svgEl.getAttribute('viewBox')) {
-        // tenta inferir pelo bbox
         const bb = svgEl.getBBox();
         svgEl.setAttribute('viewBox', `0 0 ${bb.width} ${bb.height}`);
       }
 
+      // Força layout
+      void svgEl.getBoundingClientRect();
+      await yieldUi();
+
       const page = getSvgPageInfo(svgEl);
       const slots = extractSlotsFromFaca(svgEl, page.unitPerMm);
+      const facaRects = extractFacaRectsMm(svgEl, page);
 
-      const result = { page, slots, facaUrl, facaText: svgText };
+      const result = { page, slots, facaRects, facaUrl, facaText: svgText };
       cache.slots.set(tipoCartela, result);
       return result;
     } finally {
@@ -347,8 +313,19 @@ const SVG_GEN = (() => {
     personagemUrl,        // caminho da imagem (opcional) ex: "assets/personagens/sonic.png"
     fixarImagem = true,   // embed base64
     fontUrl = 'assets/fonts/Inter-Bold.ttf',
+    onProgress = null,    // (pct, msg) => void
   }) {
-    const { page, slots, facaText } = await getSlots(tipoCartela);
+    const report = (pct, msg) => {
+      if (typeof onProgress === 'function') onProgress(pct, msg);
+    };
+
+    report(5, 'Lendo faca…');
+    const { page, slots, facaRects, facaText } = await getSlots(tipoCartela);
+    if (!slots.length) {
+      throw new Error(`Nenhum slot encontrado na faca ${tipoCartela}.`);
+    }
+
+    report(15, 'Carregando fonte…');
     const font = await loadFont(fontUrl);
 
     const unitPerMm = page.unitPerMm;
@@ -361,90 +338,90 @@ const SVG_GEN = (() => {
     const bgY = page.viewBox ? page.viewBox.y : 0;
     svgArte += `<rect x="${bgX}" y="${bgY}" width="${page.pageUnitsW}" height="${page.pageUnitsH}" fill="${escapeXml(corHex)}" />\n`;
 
-    // Imagem do personagem (embed)
+    // Imagem do personagem — embutida UMA vez (evita SVG de centenas de MB)
     let imgDataUrl = null;
     if (personagemUrl) {
-      imgDataUrl = fixarImagem ? await fetchAsDataURL(personagemUrl) : personagemUrl;
+      report(25, 'Carregando personagem…');
+      try {
+        imgDataUrl = fixarImagem ? await fetchAsDataURL(personagemUrl) : personagemUrl;
+      } catch (e) {
+        console.warn('Imagem do personagem falhou, seguindo sem ela:', e);
+        imgDataUrl = null;
+      }
     }
 
-    // Desenha cada etiqueta (área segura dentro da faca)
-    for (const s of slots) {
-      const safe = SAFE[s.tipo];
+    if (imgDataUrl) {
+      // <symbol> + <use width/height> escala certo; <image> direto no defs + use não.
+      svgArte += `<defs>\n` +
+        `<symbol id="charSym" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet">\n` +
+        `<image width="1" height="1" preserveAspectRatio="xMidYMid meet" href="${imgDataUrl}" />\n` +
+        `</symbol>\n</defs>\n`;
+    }
 
-      const safeW = mmToDocUnits(safe.wMm, unitPerMm);
-      const safeH = mmToDocUnits(safe.hMm, unitPerMm);
+    // Layout compartilhado com a prévia (js/labelLayout.js). Tudo em mm → unidades do SVG.
+    const L = window.LABEL_LAYOUT;
+    if (!L) throw new Error('labelLayout.js não carregou.');
+    const k = unitPerMm;
+    const hasImg = !!imgDataUrl;
+    const measureMm = (t, sizeMm) => font.getAdvanceWidth(t, sizeMm * k) / k;
 
-      const x = s.x + (s.w - safeW) / 2;
-      const y = s.y + (s.h - safeH) / 2;
+    // Texto em path é igual em todos os slots do mesmo tipo/tamanho — calcula 1x (relativo ao slot)
+    report(35, `Montando ${slots.length} etiquetas…`);
+    const tplCache = {};
+    function templateFor(s) {
+      const key = `${s.tipo}|${s.w.toFixed(2)}|${s.h.toFixed(2)}`;
+      if (tplCache[key]) return tplCache[key];
+      const lay = L.compute(s.tipo, hasImg, s.w / k, s.h / k);
+      const txt = s.tipo === 'P' ? (textoP || '') : (textoG || textoP || '');
+      const fit = L.fitText(txt, lay, measureMm);
+      const lines = L.linePositions(fit, lay).map(p => {
+        const advMm = measureMm(p.text, fit.size);
+        return { text: p.text, x: p.cx - advMm / 2, y: p.baseline };
+      });
+      tplCache[key] = { lay, fit, lines };
+      return tplCache[key];
+    }
 
-      // Retângulo branco (arte)
-      const radiusMm = (s.tipo === 'P') ? 1.8 : 4.0;
-      const rx = mmToDocUnits(radiusMm, unitPerMm);
-      svgArte += `<rect x="${x.toFixed(4)}" y="${y.toFixed(4)}" width="${safeW.toFixed(4)}" height="${safeH.toFixed(4)}" rx="${rx.toFixed(4)}" ry="${rx.toFixed(4)}" fill="#ffffff" />\n`;
+    const fill = escapeXml(corHex);
+    const u = (mm) => (mm * k).toFixed(4);
 
-      // Layout interno: reserva área para imagem + texto
-      const padding = Math.min(safeW, safeH) * 0.10;
-      const innerX = x + padding;
-      const innerY = y + padding;
-      const innerW = safeW - padding * 2;
-      const innerH = safeH - padding * 2;
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      const { lay, fit, lines } = templateFor(s);
+      const ox = s.x, oy = s.y;
+      const X = (mm) => (ox + mm * k).toFixed(4);
+      const Y = (mm) => (oy + mm * k).toFixed(4);
 
-      const hasImg = !!imgDataUrl;
+      const f = lay.frame;
+      svgArte += `<rect x="${X(f.x)}" y="${Y(f.y)}" width="${u(f.w)}" height="${u(f.h)}" ` +
+        `rx="${u(f.r)}" ry="${u(f.r)}" fill="#ffffff" stroke="${fill}" stroke-width="${u(f.stroke)}" />\n`;
 
-      // Tamanhos de imagem por tipo
-      const imgBoxW = hasImg ? (s.tipo === 'P' ? innerH * 1.2 : innerH * 1.0) : 0;
-      const imgBoxH = hasImg ? innerH : 0;
-
-      // Área do texto
-      const textBoxX = innerX + (hasImg ? (imgBoxW + padding * 0.8) : 0);
-      const textBoxW = innerW - (hasImg ? (imgBoxW + padding * 0.8) : 0);
-      const textCenterX = textBoxX + textBoxW / 2;
-      const textCenterY = innerY + innerH / 2;
-
-      // Desenha imagem (à esquerda)
-      if (hasImg) {
-        svgArte += `<image x="${innerX.toFixed(4)}" y="${innerY.toFixed(4)}" width="${imgBoxW.toFixed(4)}" height="${imgBoxH.toFixed(4)}" preserveAspectRatio="xMidYMid meet" href="${imgDataUrl}" />\n`;
+      if (lay.img) {
+        svgArte += `<use href="#charSym" x="${X(lay.img.x)}" y="${Y(lay.img.y)}" ` +
+          `width="${u(lay.img.w)}" height="${u(lay.img.h)}" />\n`;
       }
 
-      // Texto em curva (path)
-      const txt = (s.tipo === 'P') ? (textoP || '') : (textoG || textoP || '');
-
-      const startSize = s.tipo === 'P'
-        ? mmToDocUnits(2.9, unitPerMm)
-        : mmToDocUnits(5.0, unitPerMm);
-
-      const minSize = s.tipo === 'P'
-        ? mmToDocUnits(2.0, unitPerMm)
-        : mmToDocUnits(3.2, unitPerMm);
-
-      const maxLines = s.tipo === 'P' ? 2 : 3;
-
-      const { size, lines } = fitTextToBox(font, txt, textBoxW, maxLines, startSize, minSize);
-
-      // Converte cada linha em path e usa toFixed(4) internamente
-      const paths = [];
-      const lh = size * 1.12;
-      const totalH = lh * lines.length;
-      const topY = textCenterY - totalH / 2 + lh * 0.8;
-
-      lines.forEach((ln, i) => {
-        const adv = font.getAdvanceWidth(ln, size);
-        const tx = textCenterX - adv / 2;
-        const ty = topY + i * lh;
-        const p = font.getPath(ln, tx, ty, size);
-        paths.push(`<path d="${p.toPathData(2)}" fill="${escapeXml(corHex)}" />`);
+      lines.forEach(ln => {
+        const p = font.getPath(ln.text, ox + ln.x * k, oy + ln.y * k, fit.size * k);
+        svgArte += `<path d="${p.toPathData(2)}" fill="${fill}" />\n`;
       });
-      svgArte += paths.join('\n') + '\n';
+
+      if (i % 25 === 0) {
+        report(35 + Math.round((i / slots.length) * 40), `Etiqueta ${i + 1}/${slots.length}…`);
+        await yieldUi();
+      }
     }
 
     svgArte += `</svg>`;
 
-    // SVG da faca (somente magenta) — simples: força stroke magenta e fill none
+    report(80, 'Arte SVG pronta');
     const svgFaca = forceFacaMagenta(facaText);
 
     return {
       arteSvgText: svgArte,
-      facaSvgText: svgFaca
+      facaSvgText: svgFaca,
+      facaRects,
+      slotCount: slots.length
     };
   }
 
@@ -481,36 +458,72 @@ const SVG_GEN = (() => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function downloadSvgAsPdf(svgText, filename) {
-    if (!window.jspdf || !window.svg2pdf) {
-      alert("As bibliotecas de PDF ainda estão carregando. Por favor, aguarde um segundo e tente novamente.");
-      return;
+  // Pág. 1: arte rasterizada (padrão 300 dpi). Pág. 2 (opcional): faca vetorial em magenta,
+  // só como referência/conferência — a gráfica corta com a faca dela (a mesma usada aqui).
+  async function downloadSvgAsPdf(svgText, filename, onProgress = null, opts = {}) {
+    const { dpi = 300, facaRects = null } = opts;
+    if (!window.jspdf) {
+      throw new Error('jsPDF não carregou. Recarregue a página.');
     }
-    const { jsPDF } = window.jspdf;
+    const report = (pct, msg) => {
+      if (typeof onProgress === 'function') onProgress(pct, msg);
+    };
 
     const parser = new DOMParser();
-    const svgEl = parser.parseFromString(svgText, "image/svg+xml").querySelector("svg");
+    const svgEl = parser.parseFromString(svgText, 'image/svg+xml').querySelector('svg');
+    if (!svgEl) throw new Error('SVG inválido para PDF.');
 
-    // Converte largura/altura de mm para o formato PDF com máxima precisão
-    const wMm = lengthToMm(svgEl.getAttribute("width")) || 310;
-    const hMm = lengthToMm(svgEl.getAttribute("height")) || 430;
+    const wMm = lengthToMm(svgEl.getAttribute('width')) || 310;
+    const hMm = lengthToMm(svgEl.getAttribute('height')) || 430;
 
-    const pdf = new jsPDF({
-      orientation: wMm > hMm ? "landscape" : "portrait",
-      unit: "mm",
-      format: [wMm, hMm],
-      putOnlyUsedFonts: true,
-      compress: true
-    });
+    report(85, `Rasterizando página (${dpi} dpi)…`);
+    const wPx = Math.max(1, Math.round((wMm / 25.4) * dpi));
+    const hPx = Math.max(1, Math.round((hMm / 25.4) * dpi));
 
-    await window.svg2pdf.svg2pdf(svgEl, pdf, {
-      xOffset: 0,
-      yOffset: 0,
-      width: wMm,
-      height: hMm
-    });
+    const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
 
-    pdf.save(filename);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        const t = setTimeout(() => reject(new Error('Timeout ao rasterizar SVG')), 90000);
+        im.onload = () => { clearTimeout(t); resolve(im); };
+        im.onerror = () => { clearTimeout(t); reject(new Error('Falha ao rasterizar SVG')); };
+        im.src = url;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = wPx;
+      canvas.height = hPx;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, wPx, hPx);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, wPx, hPx);
+
+      report(92, 'Montando PDF…');
+      const { jsPDF } = window.jspdf;
+      const orientation = wMm > hMm ? 'landscape' : 'portrait';
+      const pdf = new jsPDF({ orientation, unit: 'mm', format: [wMm, hMm], compress: true });
+      const jpeg = canvas.toDataURL('image/jpeg', 0.95);
+      canvas.width = canvas.height = 0; // libera memória
+      pdf.addImage(jpeg, 'JPEG', 0, 0, wMm, hMm, undefined, 'FAST');
+
+      if (Array.isArray(facaRects) && facaRects.length) {
+        pdf.addPage([wMm, hMm], orientation);
+        pdf.setDrawColor(255, 0, 255);
+        pdf.setLineWidth(0.1);
+        facaRects.forEach(r => pdf.roundedRect(r.x, r.y, r.w, r.h, r.rx, r.ry, 'S'));
+        pdf.setFontSize(7);
+        pdf.setTextColor(255, 0, 255);
+        pdf.text('FACA (referência) — não imprimir', 4, hMm - 3);
+      }
+
+      pdf.save(filename);
+      report(100, 'PDF baixado');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
 
   return {

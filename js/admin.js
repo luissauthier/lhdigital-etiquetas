@@ -1,0 +1,356 @@
+document.addEventListener('DOMContentLoaded', async () => {
+  const cfg = window.APP_CONFIG;
+  const ordersBody = document.getElementById('ordersBody');
+  const filterStatus = document.getElementById('filterStatus');
+  const filterTenant = document.getElementById('filterTenant');
+  const detailBox = document.getElementById('orderDetail');
+  const modeBadge = document.getElementById('modeBadge');
+
+  const esc = Site.esc;
+  const safeColor = (c) => (/^#[0-9A-Fa-f]{6}$/.test(String(c || '')) ? c : '#000000');
+  let selectedId = null;
+  let me = null;
+  let tenants = [];
+  const tenantName = (id) => (tenants.find(t => t.id === id)?.name) || id || '—';
+
+  function money(cents) {
+    return 'R$ ' + ((cents || 0) / 100).toFixed(2).replace('.', ',');
+  }
+
+  async function requireAdmin() {
+    const user = await OrdersService.currentUser();
+    me = user;
+    if (!user || user.role !== 'admin') {
+      location.replace(cfg.path('login.html') + '?next=admin');
+      return null;
+    }
+    if (modeBadge) {
+      modeBadge.textContent = OrdersService.usingSupabase() ? 'Supabase' : 'Demo local';
+    }
+    return user;
+  }
+
+  filterStatus.addEventListener('change', refresh);
+  filterTenant.addEventListener('change', refresh);
+
+  async function refresh() {
+    const status = filterStatus.value || null;
+    const tenantId = filterTenant.hidden ? null : (filterTenant.value || null);
+    const orders = await OrdersService.listOrders({ status: status || undefined, tenantId });
+    ordersBody.innerHTML = '';
+    if (!orders.length) {
+      ordersBody.innerHTML = '<tr><td colspan="7">Nenhum pedido.</td></tr>';
+      detailBox.innerHTML = '<p class="note">Selecione um pedido na lista.</p>';
+      return;
+    }
+    orders.forEach(o => {
+      const tr = document.createElement('tr');
+      tr.style.cursor = 'pointer';
+      tr.innerHTML = `
+        <td><strong>${esc(o.order_number)}</strong></td>
+        <td>${esc(tenantName(o.tenant_id || 'lhdigital'))}</td>
+        <td>${esc(o.customer_name || '—')}</td>
+        <td>${esc(o.personagem_nome || '—')}</td>
+        <td>${esc(o.texto_p || '—')}</td>
+        <td><span class="pill-status ${esc(o.status)}">${esc(o.status)}</span></td>
+        <td>${money(o.amount_cents)}</td>`;
+      tr.addEventListener('click', () => showDetail(o.id));
+      ordersBody.appendChild(tr);
+    });
+    if (selectedId) showDetail(selectedId);
+  }
+
+  async function showDetail(id) {
+    selectedId = id;
+    const o = await OrdersService.getOrder(id);
+    if (!o) return;
+
+    const tipoFaca = String(o.cartela || '').includes('MIX')
+      ? 'MIX'
+      : String(o.cartela || '').includes('A3 P')
+        ? 'P'
+        : 'G';
+
+    detailBox.innerHTML = `
+      <h2>Pedido ${esc(o.order_number)}</h2>
+      <p class="tag">${esc(tenantName(o.tenant_id || 'lhdigital'))} · ${esc(o.customer_name || 'Sem nome de cliente')} · ${new Date(o.created_at).toLocaleString('pt-BR')}</p>
+      <div class="note" style="margin-top:12px">
+        <div><strong>Cartela:</strong> ${esc(o.cartela)}</div>
+        <div><strong>Texto P:</strong> ${esc(o.texto_p)}</div>
+        <div><strong>Texto G:</strong> ${esc(o.texto_g)}</div>
+        <div><strong>Tema:</strong> ${esc(o.personagem_nome)} (${esc(o.personagem_id || '—')})</div>
+        <div><strong>Cor:</strong> <span style="color:${safeColor(o.cor)}">${esc(o.cor)}</span></div>
+        <div><strong>Valor:</strong> ${money(o.amount_cents)}</div>
+        <div><strong>Status:</strong> ${esc(o.status)}</div>
+      </div>
+      <div class="btns" style="margin-top:16px;display:flex;flex-wrap:wrap;gap:10px">
+        <button type="button" class="btn whats" id="btnGenPdf">Gerar PDF da arte</button>
+        <button type="button" class="btn secondary" data-status="produzindo">Marcar produzindo</button>
+        <button type="button" class="btn secondary" data-status="entregue">Marcar entregue</button>
+        <button type="button" class="btn secondary" data-status="pago">Marcar pago</button>
+        <button type="button" class="btn secondary" data-status="aberto">Reabrir</button>
+        ${o.status !== 'cancelado' ? '<button type="button" class="btn secondary btn-danger" data-status="cancelado">Cancelar pedido</button>' : ''}
+      </div>
+      <p class="demo-hint" id="pdfStatus"></p>`;
+
+    detailBox.querySelector('#btnGenPdf').addEventListener('click', () => generatePdf(o, tipoFaca));
+    detailBox.querySelectorAll('[data-status]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const novo = btn.getAttribute('data-status');
+        if (novo === 'cancelado' && !confirm(`Cancelar o pedido ${o.order_number}? Ele sai do saldo do parceiro (dá para reabrir depois).`)) return;
+        await OrdersService.updateOrder(o.id, { status: novo });
+        await refresh();
+        await showDetail(o.id);
+      });
+    });
+  }
+
+  async function resolvePersonagemUrl(o) {
+    if (o.image_path) {
+      if (o.image_path.startsWith('data:')) return o.image_path;
+      const url = await OrdersService.getUploadUrl(o.image_path);
+      if (url) return url;
+    }
+    if (!o.personagem_id || o.personagem_id === 'nenhum' || o.personagem_id === 'upload') return null;
+    return CATALOG.imageUrl(o.personagem_id);
+  }
+
+  function sleep(ms) {
+    return new Promise(r => setTimeout(r, ms));
+  }
+
+  async function generatePdf(o, tipoFaca) {
+    const btn = document.getElementById('btnGenPdf');
+    const setStatus = async (msg) => {
+      const el = document.getElementById('pdfStatus');
+      if (el) el.textContent = msg;
+      // deixa o browser pintar a mensagem antes do trabalho pesado
+      await sleep(0);
+    };
+    try {
+      if (btn) btn.disabled = true;
+      if (typeof SVG_GEN === 'undefined' || !SVG_GEN.gerarSvgsCartela) {
+        throw new Error('Motor SVG não carregou. Dê Ctrl+F5 e tente de novo.');
+      }
+      if (typeof opentype === 'undefined') {
+        throw new Error('opentype.js não carregou. Verifique a internet/CDN e dê Ctrl+F5.');
+      }
+
+      await setStatus('1/4 Preparando…');
+      const personagemUrl = await resolvePersonagemUrl(o);
+
+      await setStatus('2/4 Montando arte na faca…');
+      const { arteSvgText, facaRects } = await SVG_GEN.gerarSvgsCartela({
+        tipoCartela: tipoFaca,
+        textoP: o.texto_p,
+        textoG: o.texto_g,
+        corHex: o.cor,
+        personagemUrl,
+        fixarImagem: true,
+        fontUrl: 'assets/fonts/calibri-bold.ttf',
+        onProgress: (pct, msg) => {
+          const el = document.getElementById('pdfStatus');
+          if (el) el.textContent = `${msg} (${pct}%)`;
+        }
+      });
+
+      const base = `A3_${tipoFaca}_${o.order_number}`;
+      await setStatus('3/4 Gerando PDF…');
+      await SVG_GEN.downloadSvgAsPdf(
+        arteSvgText,
+        `${base}_ARTE.pdf`,
+        (pct, msg) => {
+          const el = document.getElementById('pdfStatus');
+          if (el) el.textContent = `${msg} (${pct}%)`;
+        },
+        { dpi: 300, facaRects }
+      );
+
+      await OrdersService.updateOrder(o.id, { status: 'produzindo' });
+      await setStatus('4/4 PDF baixado. Status → produzindo.');
+      await refresh();
+      await showDetail(o.id);
+    } catch (err) {
+      console.error(err);
+      await setStatus('Falhou: ' + (err.message || err));
+      alert(`Erro ao gerar PDF: ${err.message || err}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ---- Loja: preços, Pix, WhatsApp ---- */
+  const settingsForm = document.getElementById('settingsForm');
+  const settingsStatus = document.getElementById('settingsStatus');
+  const settingsTenant = document.getElementById('settingsTenant');
+  const fName = document.getElementById('tenantName');
+  const fWhats = document.getElementById('tenantWhats');
+  const fPrice = {
+    price_mix_cents: document.getElementById('priceMix'),
+    price_p_cents: document.getElementById('priceP'),
+    price_g_cents: document.getElementById('priceG')
+  };
+  const fPix = document.getElementById('pixKeyInput');
+
+  function centsToInput(c) {
+    return ((c || 0) / 100).toFixed(2).replace('.', ',');
+  }
+  function inputToCents(str) {
+    const n = parseFloat(String(str || '').trim().replace(/\./g, '').replace(',', '.'));
+    return isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+  }
+
+  async function setupTenants() {
+    tenants = await OrdersService.listTenants();
+    const seesAll = !me.tenant_id;
+
+    // Filtro de pedidos por loja (só super-admin)
+    filterTenant.innerHTML = '<option value="">Todas as lojas</option>' +
+      tenants.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+    filterTenant.hidden = !seesAll;
+
+    // Lojas que este admin pode configurar
+    const editable = me.tenant_id ? tenants.filter(t => t.id === me.tenant_id) : tenants;
+    settingsTenant.innerHTML = editable
+      .map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+    const current = editable.find(t => t.id === cfg.TENANT) || editable[0];
+    if (current) settingsTenant.value = current.id;
+    settingsTenant.disabled = editable.length < 2;
+  }
+
+  async function loadSettings() {
+    const id = settingsTenant.value;
+    if (!id) return;
+    const t = await OrdersService.getTenant(id, { fresh: true });
+    fName.value = t.name || '';
+    fWhats.value = t.whatsapp_number || '';
+    Object.entries(fPrice).forEach(([k, input]) => { input.value = centsToInput(t[k]); });
+    fPix.value = t.pix_key || '';
+    settingsStatus.textContent = '';
+    const semPreco = !t.price_mix_cents && !t.price_p_cents && !t.price_g_cents;
+    if (semPreco) document.getElementById('settingsCard').open = true;
+  }
+
+  settingsTenant.addEventListener('change', () => { loadSettings(); loadPartners(); });
+
+  function fillTenantOptions() {
+    const keep = settingsTenant.value;
+    [...settingsTenant.options].forEach(o => { o.textContent = tenantName(o.value); });
+    [...filterTenant.options].forEach(o => { if (o.value) o.textContent = tenantName(o.value); });
+    settingsTenant.value = keep;
+  }
+
+  /* ---- Parceiros da loja ---- */
+  const partnersBody = document.getElementById('partnersBody');
+  const partnerForm = document.getElementById('partnerForm');
+  const partnerStatus = document.getElementById('partnerStatus');
+  const pf = {
+    id: document.getElementById('partnerId'),
+    name: document.getElementById('partnerName'),
+    email: document.getElementById('partnerEmail'),
+    active: document.getElementById('partnerActive'),
+    price_mix_cents: document.getElementById('partnerMix'),
+    price_p_cents: document.getElementById('partnerP'),
+    price_g_cents: document.getElementById('partnerG')
+  };
+  const btnPartnerSave = document.getElementById('btnPartnerSave');
+  let partners = [];
+
+  const priceCell = (c) => (c === null || c === undefined ? '<span class="tag">loja</span>' : money(c));
+  const optCents = (str) => (String(str || '').trim() === '' ? null : inputToCents(str));
+
+  function resetPartnerForm() {
+    pf.id.value = '';
+    pf.name.value = '';
+    pf.email.value = '';
+    pf.active.value = '1';
+    ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => { pf[k].value = ''; });
+    btnPartnerSave.textContent = 'Adicionar parceiro';
+  }
+
+  function editPartner(p) {
+    pf.id.value = p.id;
+    pf.name.value = p.name || '';
+    pf.email.value = p.email || '';
+    pf.active.value = p.active === false ? '0' : '1';
+    ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => {
+      pf[k].value = p[k] === null || p[k] === undefined ? '' : centsToInput(p[k]);
+    });
+    btnPartnerSave.textContent = 'Salvar alterações';
+    partnerStatus.textContent = '';
+    pf.name.focus();
+  }
+
+  async function loadPartners() {
+    const tenantId = settingsTenant.value;
+    document.getElementById('partnersTenantName').textContent = tenantId ? `(${tenantName(tenantId)})` : '';
+    if (!tenantId) return;
+    partners = await OrdersService.listPartners({ tenantId });
+    partnersBody.innerHTML = partners.length ? '' : '<tr><td colspan="7">Nenhum parceiro nesta loja.</td></tr>';
+    partners.forEach(p => {
+      const tr = document.createElement('tr');
+      tr.style.cursor = 'pointer';
+      tr.innerHTML = `
+        <td><strong>${esc(p.name)}</strong></td>
+        <td>${esc(p.email || '—')}</td>
+        <td>${p.user_id ? 'Ligado' : '<span class="tag">Aguardando usuário</span>'}</td>
+        <td>${priceCell(p.price_mix_cents)}</td>
+        <td>${priceCell(p.price_p_cents)}</td>
+        <td>${priceCell(p.price_g_cents)}</td>
+        <td><span class="pill-status ${p.active === false ? 'cancelado' : 'pago'}">${p.active === false ? 'inativo' : 'ativo'}</span></td>`;
+      tr.addEventListener('click', () => editPartner(p));
+      partnersBody.appendChild(tr);
+    });
+  }
+
+  document.getElementById('btnPartnerNew').addEventListener('click', () => { resetPartnerForm(); partnerStatus.textContent = ''; });
+
+  partnerForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    partnerStatus.textContent = 'Salvando…';
+    try {
+      await OrdersService.savePartner({
+        id: pf.id.value || null,
+        tenant_id: settingsTenant.value,
+        name: pf.name.value,
+        email: pf.email.value,
+        active: pf.active.value === '1',
+        price_mix_cents: optCents(pf.price_mix_cents.value),
+        price_p_cents: optCents(pf.price_p_cents.value),
+        price_g_cents: optCents(pf.price_g_cents.value)
+      });
+      resetPartnerForm();
+      await loadPartners();
+      partnerStatus.textContent = 'Salvo.';
+    } catch (err) {
+      console.error(err);
+      partnerStatus.textContent = 'Erro: ' + (err.message || err);
+    }
+  });
+
+  settingsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    settingsStatus.textContent = 'Salvando…';
+    try {
+      const patch = { name: fName.value, whatsapp_number: fWhats.value, pix_key: fPix.value };
+      Object.entries(fPrice).forEach(([k, input]) => { patch[k] = inputToCents(input.value); });
+      await OrdersService.updateTenant(settingsTenant.value, patch);
+      tenants = await OrdersService.listTenants();
+      fillTenantOptions();
+      await loadSettings();
+      settingsStatus.textContent = 'Salvo.';
+    } catch (err) {
+      console.error(err);
+      settingsStatus.textContent = 'Erro ao salvar: ' + (err.message || err);
+    }
+  });
+
+  const u = await requireAdmin();
+  if (u) {
+    await setupTenants().then(() => Promise.all([loadSettings(), loadPartners()])).catch(err => {
+      console.error(err);
+      settingsStatus.textContent = 'Não foi possível carregar as configurações (rodou o schema.sql atualizado?).';
+    });
+    await refresh();
+  }
+});

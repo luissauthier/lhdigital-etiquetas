@@ -1,71 +1,33 @@
 <!doctype html>
 <html lang="pt-BR">
-
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>CenterGraf — Catálogo de Etiquetas</title>
+  <title>lhdigital — Catálogo de etiquetas</title>
   <link rel="icon" href="assets/favicon.ico" type="image/png">
-  <meta name="description" content="Catálogo de etiquetas por segmentos (Pré-escolar, Fundamental I, Tweens, Neutros).">
+  <meta name="description" content="Catálogo de etiquetas escolares por tema e prioridade.">
   <meta name="theme-color" content="#0f1220">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/catalogo.css">
-
+  <link rel="stylesheet" href="css/home.css">
 </head>
-
-<body>
-  <header class="site-header">
-    <div class="header-inner">
-
-      <div class="header-left">
-        <img class="logo" src="assets/logo.png" alt="CenterGraf">
-      </div>
-
-      <nav class="header-nav desktop-nav">
-        <a href="/centergraf/">Simulador</a>
-        <a href="/centergraf/catalogo" class="active">Catálogo</a>
-        <a href="/centergraf/#duvidas">Ajuda</a>
-      </nav>
-
-      <div class="header-right desktop-nav">
-        <a href="https://wa.me/555137821165" target="_blank" class="btn whats header-cta">
-          Entre em contato
-        </a>
-      </div>
-
-      <!-- Botão mobile -->
-      <button class="menu-toggle" id="menuToggle" aria-label="Abrir menu">
-        ☰
-      </button>
-
-    </div>
-  </header>
-
-  <!-- Menu lateral -->
-  <div class="mobile-menu" id="mobileMenu">
-    <a href="/centergraf/">Simulador</a>
-    <a href="/centergraf/catalogo">Catálogo</a>
-    <a href="/centergraf/#duvidas">Ajuda</a>
-    <a href="https://wa.me/555137821165" target="_blank" class="btn whats block">
-      Entre em contato
-    </a>
-  </div>
-
-  <div class="menu-overlay" id="menuOverlay"></div>
+<body data-page="catalogo">
+  <header class="site-header" id="siteHeader"></header>
 
   <main class="page">
+    <nav class="product-tabs" aria-label="Seções do produto">
+      <a class="tab" data-nav="etiquetas">Personalizar</a>
+      <a class="tab active" href="#">Catálogo</a>
+    </nav>
 
     <h1>Catálogo de etiquetas escolares</h1>
-
     <p class="note">
-      Use os filtros abaixo para explorar.
-      Clique em “Ver no simulador” para abrir o modelo já selecionado.
+      Explore os temas e clique em <strong>Usar no pedido</strong> para abrir a personalização já preenchida.
     </p>
 
     <div class="controls">
-      <input id="q" type="search" placeholder="Buscar por tema…">
-
-      <select id="catSelect">
+      <input id="q" type="search" placeholder="Buscar por tema…" aria-label="Buscar">
+      <select id="catSelect" aria-label="Categoria">
         <option value="">Categoria: Todas</option>
         <option>Desenhos & Séries</option>
         <option>Super-heróis</option>
@@ -75,8 +37,7 @@
         <option>Fofo/Cute</option>
         <option>Neutros</option>
       </select>
-
-      <select id="tierSelect">
+      <select id="tierSelect" aria-label="Prioridade">
         <option value="">Prioridade: Todas</option>
         <option>Tier A</option>
         <option>Tier B</option>
@@ -87,154 +48,59 @@
     <div id="list" class="grid" aria-live="polite"></div>
   </main>
 
-  <footer>© lhdigital — sites personalizados</footer>
+  <footer>© lhdigital — etiquetas escolares</footer>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/orders-service.js"></script>
+  <script src="js/site.js"></script>
+  <script src="js/catalog.js"></script>
   <script>
-    // CONFIG
-    let WHATSAPP_NUMBER = '5551993745430';
-    const SIMULADOR_URL = '/centergraf/';
-
-    // --- CONTROLE DE PARÂMETROS (herda e propaga entre telas)
+    const cfg = window.APP_CONFIG;
+    let WHATSAPP_NUMBER = cfg.WHATSAPP_NUMBER;
     const qs = new URLSearchParams(location.search);
+    if (qs.has('zap')) WHATSAPP_NUMBER = qs.get('zap').replace(/[^\d]/g, '');
+    const passParams = Site.passParams();
 
-    const modoPapelaria = qs.has('papelaria') || qs.get('hidewhats') === '1';
-    // --- zap opcional (coerente com o simulador)
-    if (qs.has('zap')) {
-      WHATSAPP_NUMBER = qs.get('zap').replace(/[^\d]/g, '');
-    }
-    const passParams = new URLSearchParams();
-    ['papelaria', 'hidewhats', 'zap'].forEach(k => {
-      if (qs.has(k)) passParams.set(k, qs.get(k) || '');
-    });
-
-    // Preenche o "Voltar ao simulador" já com os mesmos parâmetros
-    const back = document.getElementById('backSim');
-    if (back) back.href = SIMULADOR_URL + (passParams.toString() ? `?${passParams}` : '');
-
-
-    // DATA — mapeado para segmentos/tier/tags segundo o guia.
-    const ITEMS = [
-      // Desenhos & Séries
-      I('bluey', 'Bluey', 'bluey.png', 'Desenhos & Séries', 'Tier A', ['azul', 'família'], '#92C6EB'),
-      I('chase', 'Chase', 'chase.png', 'Desenhos & Séries', 'Tier A', ['infantil', 'patrulha'], '#1B2B4E'),
-      I('skye', 'Skye', 'skye.png', 'Desenhos & Séries', 'Tier A', ['infantil', 'patrulha'], '#EC5986'),
-      I('skye2', 'Skye (variante)', 'skye2.png', 'Desenhos & Séries', 'Tier A', ['infantil', 'patrulha'], '#EC5986'),
-      I('marshal', 'Marshal', 'marshal.png', 'Desenhos & Séries', 'Tier A', ['infantil', 'patrulha'], '#E5050F'),
-      I('peppa', 'Peppa', 'peppa.png', 'Desenhos & Séries', 'Tier A', ['infantil'], '#FFB0DF'),
-      I('gabbys', 'Gabby’s Dollhouse', 'gabbys.png', 'Desenhos & Séries', 'Tier B', ['lilás'], '#A600E2'),
-      I('frozen', 'Frozen', 'frozen.png', 'Desenhos & Séries', 'Tier B', ['aquarela', 'azul'], '#6ED3E0'),
-      I('moana', 'Moana', 'moana.png', 'Desenhos & Séries', 'Tier B', ['tropical'], '#D63A2E'),
-      I('barbie', 'Barbie', 'barbie.png', 'Desenhos & Séries', 'Tier B', ['rosa'], '#E240A3'),
-      I('ladybug', 'Ladybug', 'ladybug.png', 'Desenhos & Séries', 'Tier B', ['vermelho', 'bolinhas'], '#E5050F'),
-      I('stitch', 'Stitch', 'stitch.png', 'Desenhos & Séries', 'Tier B', ['kawaii'], '#4A7BB5'),
-      I('stitch-angel', 'Stitch & Angel', 'stitch-angel.png', 'Desenhos & Séries', 'Tier B', ['kawaii'], '#E39EC7'),
-      I('galinha-pintadinha', 'Galinha Pintadinha', 'galinha-pintadinha.png', 'Desenhos & Séries', 'Tier A', ['infantil', 'música'], '#0D80BF'),
-      I('baby-shark', 'Baby Shark', 'baby-shark.png', 'Desenhos & Séries', 'Tier B', ['infantil', 'música'], '#FAD61E'),
-      I('princesa-sofia', 'Princesa Sofia', 'princesa-sofia.png', 'Desenhos & Séries', 'Tier B', ['princesa', 'lilás'], '#A600E2'),
-      I('guerreiraskpop', 'Guerreiras do KPop', 'guerreiraskpop.png', 'Desenhos & Séries', 'Tier B', ['infantil', 'rosa'], '#EC268F'),
-
-      // Super-heróis
-      I('homem-aranha', 'Homem-Aranha', 'homem-aranha.png', 'Super-heróis', 'Tier A', ['hq', 'vermelho'], '#E5050F'),
-      I('homem-aranha2', 'Homem-Aranha (var.)', 'homem-aranha2.png', 'Super-heróis', 'Tier A', ['hq'], '#CF2A20'),
-      I('homem-ferro', 'Homem de Ferro', 'homem-ferro.png', 'Super-heróis', 'Tier A', ['vingadores', 'vermelho'], '#E5050F'),
-      I('hulk', 'Hulk', 'hulk.png', 'Super-heróis', 'Tier A', ['vingadores', 'verde'], '#5C8F4C'),
-      I('capitao-america', 'Capitão América', 'capitao-america.png', 'Super-heróis', 'Tier A', ['vingadores', 'azul'], '#0D80BF'),
-      I('hulk-baby', 'Hulk Baby', 'hulk-baby.png', 'Super-heróis', 'Tier B', ['vingadores', 'fofo'], '#5C8F4C'),
-
-      // Jogos
-      I('minecraft', 'Minecraft', 'minecraft.png', 'Jogos', 'Tier A', ['pixel'], '#4DAC22'),
-      I('roblox', 'Roblox', 'roblox.png', 'Jogos', 'Tier A', ['avatar'], '#E5050F'),
-      I('sonic', 'Sonic', 'sonic.png', 'Jogos', 'Tier A', ['velocidade', 'anéis'], '#14489F'),
-      I('sonic2', 'Sonic (variante)', 'sonic2.png', 'Jogos', 'Tier A', ['velocidade', 'anéis'], '#3C6DFB'),
-      I('mario', 'Super Mario', 'mario.png', 'Jogos', 'Tier A', ['clássico'], '#E5050F'),
-      I('luigi', 'Luigi', 'luigi.png', 'Jogos', 'Tier A', ['clássico'], '#4DAC22'),
-
-      // Pokémon
-      I('pikachu', 'Pikachu', 'pikachu.png', 'Jogos', 'Tier A', ['pokemon', 'amarelo'], '#FAD61E'),
-      I('bulbasaur', 'Bulbasaur', 'bulbasaur.png', 'Jogos', 'Tier A', ['pokemon', 'verde'], '#79A75B'),
-      I('squirtle', 'Squirtle', 'squirtle.png', 'Jogos', 'Tier A', ['pokemon', 'azul'], '#52A3A9'),
-      I('charmander', 'Charmander', 'charmander.png', 'Jogos', 'Tier A', ['pokemon', 'laranja'], '#F47932'),
-      I('eevee', 'Eevee', 'eevee.png', 'Jogos', 'Tier A', ['pokemon', 'marrom'], '#BD8946'),
-
-      // Times
-      I('gremio', 'Grêmio', 'gremio.png', 'Times', 'Tier A', ['futebol', 'azul'], '#0D80BF'),
-      I('inter', 'Inter', 'inter.png', 'Times', 'Tier A', ['futebol', 'vermelho'], '#E5050F'),
-
-      // Carros & Veículos
-      I('mcqueen', 'McQueen', 'mcqueen.png', 'Carros & Veículos', 'Tier A', ['corrida'], '#E5050F'),
-      I('carro-azul', 'Carro Azul', 'carro-azul.png', 'Carros & Veículos', 'Tier A', ['esportivo'], '#2A7CD3'),
-      I('carro-laranja', 'Carro Laranja', 'carro-laranja.png', 'Carros & Veículos', 'Tier A', ['muscle'], '#F58634'),
-
-      // Fofo/Cute
-      I('minnie', 'Minnie', 'minnie.png', 'Fofo/Cute', 'Tier A', ['poás', 'rosa'], '#E5050F'),
-      I('mickey', 'Mickey', 'mickey.png', 'Fofo/Cute', 'Tier A', ['clássico'], '#E5050F'),
-      I('hello-kitty', 'Hello Kitty', 'hello-kitty.png', 'Fofo/Cute', 'Tier B', ['candy'], '#EE3E41'),
-      I('mickey-rosto', 'Mickey (rosto)', 'mickey-rosto.png', 'Fofo/Cute', 'Tier B', ['clássico'], '#E5050F'),
-      I('minnie-rosto', 'Minnie (rosto)', 'minnie-rosto.png', 'Fofo/Cute', 'Tier B', ['poás'], '#E5050F'),
-
-      // Neutros
-      I('unicornio', 'Unicórnio', 'unicornio.png', 'Neutros', 'Tier C', ['pastel'], '#DFAFF6'),
-      I('unicornio2', 'Unicórnio 2', 'unicornio2.png', 'Neutros', 'Tier C', ['pastel'], '#EC268F'),
-      I('capivara', 'Capivara Fofa', 'capivara.png', 'Neutros', 'Tier A', ['meme', 'brasil'], '#F58634'),
-      I('cowboy', 'Cowboy', 'cowboy.png', 'Neutros', 'Tier B', ['temático'], '#A96A23'),
-      I('dino', 'Dino', 'dino.png', 'Neutros', 'Tier B', ['dinossauro', 'verde'], '#4DAC22'),
-      I('dinossauro', 'Dinossauro', 'dinossauro.png', 'Neutros', 'Tier B', ['dino', 'jurassic'], '#79A75B'),
-    ];
-
-    function I(id, nome, arquivo, segmento, tier, tags = [], cor = null) {
-      return { id, nome, arquivo, segmento, tier, tags, cor };
-    }
+    const ITEMS = window.CATALOG.ITEMS;
 
     const listEl = document.getElementById('list');
     const segSel = document.getElementById('catSelect');
     const tierSel = document.getElementById('tierSelect');
     const q = document.getElementById('q');
 
-    function render() {
+    function render(){
       const seg = segSel.value;
       const tier = tierSel.value;
       const term = q.value.toLowerCase().trim();
-
       const data = ITEMS.filter(it =>
         (!seg || it.segmento === seg) &&
         (!tier || it.tier === tier) &&
-        (!term ||
-          it.nome.toLowerCase().includes(term) ||
-          it.tags.some(t => String(t).toLowerCase().includes(term))
-        )
+        (!term || it.nome.toLowerCase().includes(term) || it.tags.some(t => String(t).toLowerCase().includes(term)))
       );
-
       listEl.innerHTML = '';
       data.forEach(it => listEl.appendChild(card(it)));
-      if (!data.length) {
-        listEl.innerHTML = `<p class="note">Nenhum item encontrado com os filtros atuais.</p>`;
-      }
+      if (!data.length) listEl.innerHTML = `<p class="note">Nenhum item encontrado com os filtros atuais.</p>`;
     }
 
-    function card(it) {
-      const el = document.createElement('article'); el.className = 'card';
-
-      // Monta link para o simulador preservando parâmetros + personagem
+    function card(it){
+      const el = document.createElement('article');
+      el.className = 'card';
       const simQS = new URLSearchParams(passParams);
       simQS.set('personagem', it.id);
       if (it.cor) simQS.set('cor', it.cor);
-      const simHref = `${SIMULADOR_URL}?${simQS.toString()}`;
-
-      // Link do Whats (mostra somente se não estiver em modo papelaria)
-      const whatsHref = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent('Quero etiquetas do tema: ' + it.nome)}`;
-
+      const simHref = `${cfg.path('etiquetas.html')}?${simQS}`;
       el.innerHTML = `
-    <div class="thumb"><img alt="${it.nome}" src="assets/etiquetas/${it.id}_preview.png" loading="lazy"></div>
-    <div class="title">${it.nome}</div>
-    <div class="badges">
-      <span class="badge">${it.segmento}</span>
-      <span class="badge">${it.tier}</span>
-      ${it.tags.map(t => `<span class="badge">${t}</span>`).join('')}
-    </div>
-    <div class="actions">
-      <a class="btn" href="${simHref}" rel="noopener">Ver no simulador</a>
-      ${!modoPapelaria ? `<a class="btn secondary" href="${whatsHref}" target="_blank" rel="noopener">Pedir no Whats</a>` : ''}
-    </div>`;
+        <div class="thumb"><img alt="${it.nome}" src="${CATALOG.previewUrl(it.id)}" loading="lazy"></div>
+        <div class="title">${it.nome}</div>
+        <div class="badges">
+          <span class="badge">${it.segmento}</span>
+          <span class="badge">${it.tier}</span>
+          ${it.tags.map(t=>`<span class="badge">${t}</span>`).join('')}
+        </div>
+        <div class="actions">
+          <a class="btn" href="${simHref}" rel="noopener">Usar no pedido</a>
+        </div>`;
       return el;
     }
 
@@ -244,5 +110,4 @@
     render();
   </script>
 </body>
-
 </html>

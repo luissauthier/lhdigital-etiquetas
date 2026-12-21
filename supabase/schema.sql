@@ -1,0 +1,439 @@
+-- Etiquetas escolares — schema Supabase (multi-loja). Rode no SQL Editor do projeto.
+-- Pode rodar de novo a cada atualização (idempotente).
+--
+-- Modelo:
+--   tenants  = lojas (lhdigital, centergraf, …): domínio, marca, WhatsApp, Pix e preços
+--   admins   = tenant_id NULL → super-admin (vê tudo); senão admin daquela loja (só os pedidos dela)
+--   partners = papelarias/livrarias, cada uma ligada a uma loja, com preço próprio opcional
+--              (vazio = usa o preço da loja). O acesso é ligado pelo e-mail do usuário no Auth.
+--   orders   = pedidos, sempre ligados a uma loja (e opcionalmente a um parceiro)
+
+create extension if not exists "pgcrypto";
+
+/* ---------------- Tabelas ---------------- */
+
+create table if not exists public.tenants (
+  id text primary key check (id ~ '^[a-z0-9-]{2,40}$'),
+  name text not null,
+  domains text[] not null default '{}',
+  active boolean not null default true,
+  logo_url text,
+  theme jsonb not null default '{}'::jsonb,
+  whatsapp_number text not null default '',
+  pix_key text not null default '',
+  price_mix_cents integer not null default 0 check (price_mix_cents >= 0),
+  price_p_cents integer not null default 0 check (price_p_cents >= 0),
+  price_g_cents integer not null default 0 check (price_g_cents >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+insert into public.tenants (id, name, whatsapp_number) values
+  ('lhdigital', 'lhdigital', '5551993745430'),
+  ('centergraf', 'Centergraf', '5551993745430')
+on conflict (id) do nothing;
+
+create table if not exists public.admins (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.admins
+  add column if not exists tenant_id text references public.tenants (id) on delete cascade;
+
+create table if not exists public.partners (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid unique references auth.users (id) on delete set null,
+  name text not null,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+alter table public.partners
+  add column if not exists tenant_id text not null default 'lhdigital' references public.tenants (id);
+alter table public.partners add column if not exists email text;
+alter table public.partners add column if not exists price_mix_cents integer check (price_mix_cents >= 0);
+alter table public.partners add column if not exists price_p_cents integer check (price_p_cents >= 0);
+alter table public.partners add column if not exists price_g_cents integer check (price_g_cents >= 0);
+create unique index if not exists partners_email_key on public.partners (lower(email));
+create index if not exists partners_tenant_idx on public.partners (tenant_id);
+
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  order_number text not null unique,
+  status text not null default 'aberto'
+    check (status in ('aberto','produzindo','entregue','pago','cancelado')),
+  customer_name text,
+  texto_p text not null default '',
+  texto_g text not null default '',
+  cartela text not null default '',
+  cor text not null default '',
+  personagem_id text,
+  personagem_nome text,
+  image_path text,
+  amount_cents integer not null default 0,
+  partner_id uuid references public.partners (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.orders
+  add column if not exists tenant_id text not null default 'lhdigital' references public.tenants (id);
+
+create index if not exists orders_status_idx on public.orders (status);
+create index if not exists orders_partner_idx on public.orders (partner_id);
+create index if not exists orders_tenant_idx on public.orders (tenant_id);
+create index if not exists orders_created_idx on public.orders (created_at desc);
+
+-- Versão anterior deste schema (configuração única) — substituída por tenants
+drop table if exists public.settings;
+
+alter table public.tenants enable row level security;
+alter table public.admins enable row level security;
+alter table public.partners enable row level security;
+alter table public.orders enable row level security;
+
+/* ---------------- Helpers ---------------- */
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins a where a.user_id = auth.uid());
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins a where a.user_id = auth.uid() and a.tenant_id is null);
+$$;
+
+-- Admin pode configurar a loja t (super-admin ou admin da própria loja)
+create or replace function public.admin_manages(t text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.admins a
+    where a.user_id = auth.uid() and (a.tenant_id is null or a.tenant_id = t)
+  );
+$$;
+
+-- Admin pode ver/produzir pedidos da loja t (super-admin ou admin da própria loja).
+-- Pedidos da lhdigital NÃO aparecem para a gráfica: o super-admin baixa o PDF e envia manualmente.
+create or replace function public.admin_sees(t text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.admin_manages(t);
+$$;
+
+create or replace function public.my_partner_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select p.id from public.partners p where p.user_id = auth.uid() and p.active limit 1;
+$$;
+
+/* ---------------- Policies ---------------- */
+
+-- Lojas: leitura pública (marca, preços, Pix, WhatsApp são públicos no site)
+drop policy if exists tenants_select on public.tenants;
+create policy tenants_select on public.tenants
+  for select to anon, authenticated
+  using (active or public.is_admin());
+
+drop policy if exists tenants_update on public.tenants;
+create policy tenants_update on public.tenants
+  for update to authenticated
+  using (public.admin_manages(id))
+  with check (public.admin_manages(id));
+
+drop policy if exists tenants_insert on public.tenants;
+create policy tenants_insert on public.tenants
+  for insert to authenticated
+  with check (public.is_super_admin());
+
+-- Só o super-admin pode trocar domains / active (admin de loja edita preços, Pix, marca)
+create or replace function public.tenants_guard()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() and auth.uid() is not null then
+    new.domains := old.domains;
+    new.active := old.active;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists tenants_guard on public.tenants;
+create trigger tenants_guard before update on public.tenants
+  for each row execute function public.tenants_guard();
+
+-- Admins
+drop policy if exists admins_select_self on public.admins;
+create policy admins_select_self on public.admins
+  for select to authenticated
+  using (user_id = auth.uid() or public.is_super_admin());
+
+-- Partners
+drop policy if exists partners_select on public.partners;
+create policy partners_select on public.partners
+  for select to authenticated
+  using (user_id = auth.uid() or public.admin_sees(tenant_id));
+
+-- Orders: sem insert direto. Pedidos entram só pela função create_order (abaixo),
+-- que valida os campos e define loja, preço, status, nº e parceiro no servidor.
+drop policy if exists orders_insert_public on public.orders;
+
+drop policy if exists orders_select on public.orders;
+create policy orders_select on public.orders
+  for select to authenticated
+  using (
+    public.admin_sees(tenant_id)
+    or partner_id = public.my_partner_id()
+  );
+
+drop policy if exists orders_update_admin on public.orders;
+create policy orders_update_admin on public.orders
+  for update to authenticated
+  using (public.admin_sees(tenant_id))
+  with check (public.admin_sees(tenant_id));
+
+/* ---------------- Permissões de tabela ----------------
+   O Supabase dá ALL para anon/authenticated por padrão; o RLS barra, mas tiramos o que nunca é
+   usado pelo site (defesa extra). anon só lê lojas; pedidos entram pela função create_order. */
+
+revoke all on public.tenants, public.admins, public.partners, public.orders from anon;
+grant select on public.tenants to anon;
+
+revoke truncate, references, trigger, delete on public.tenants, public.admins, public.partners, public.orders from authenticated;
+revoke insert, update on public.admins, public.partners from authenticated;
+revoke insert on public.orders from authenticated;
+
+/* ---------------- Storage ---------------- */
+
+-- Bucket PRIVADO. Qualquer um envia (só em uploads/, até 5 MB, só imagem);
+-- só admin lê (o admin gera URL assinada para montar o PDF).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('order-uploads', 'order-uploads', false, 5242880, array['image/png','image/jpeg','image/webp'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists order_uploads_insert on storage.objects;
+create policy order_uploads_insert on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'order-uploads' and name like 'uploads/%');
+
+drop policy if exists order_uploads_select on storage.objects;
+create policy order_uploads_select on storage.objects
+  for select to authenticated
+  using (bucket_id = 'order-uploads' and public.is_admin());
+
+/* ---------------- Criação de pedido ---------------- */
+
+-- Cliente final (anônimo) ou parceiro logado. Se for parceiro, a loja é a dele.
+-- Preço vem da loja (e fica gravado no pedido).
+drop function if exists public.create_order(text, text, text, text, text, text, text, text);
+
+create or replace function public.create_order(
+  p_tenant text,
+  p_customer_name text,
+  p_texto_p text,
+  p_texto_g text,
+  p_cartela text,
+  p_cor text,
+  p_personagem_id text,
+  p_personagem_nome text,
+  p_image_path text
+) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_partner uuid := public.my_partner_id();
+  v_tenant text;
+  t public.tenants%rowtype;
+  v_price integer;
+  v_num text;
+  v_id uuid;
+  v_tries integer := 0;
+begin
+  if v_partner is not null then
+    select p.tenant_id into v_tenant from public.partners p where p.id = v_partner;
+  else
+    v_tenant := p_tenant;
+  end if;
+
+  select * into t from public.tenants where id = v_tenant and active;
+  if not found then
+    raise exception 'Loja inválida';
+  end if;
+
+  if p_cartela not in ('A3 MIX', 'A3 P', 'A3 G') then
+    raise exception 'Cartela inválida';
+  end if;
+  if coalesce(p_cor, '') !~ '^#[0-9A-Fa-f]{6}$' then
+    raise exception 'Cor inválida';
+  end if;
+  if length(coalesce(p_texto_p, '')) > 60 or length(coalesce(p_texto_g, '')) > 80
+     or length(coalesce(p_customer_name, '')) > 80
+     or length(coalesce(p_personagem_id, '')) > 60
+     or length(coalesce(p_personagem_nome, '')) > 200 then
+    raise exception 'Texto muito longo';
+  end if;
+  if p_image_path is not null
+     and p_image_path !~ '^uploads/[0-9a-f-]{36}\.(png|jpg|jpeg|webp)$' then
+    raise exception 'Imagem inválida';
+  end if;
+
+  v_price := case p_cartela
+               when 'A3 MIX' then t.price_mix_cents
+               when 'A3 P' then t.price_p_cents
+               else t.price_g_cents
+             end;
+
+  -- Parceiro com preço próprio
+  if v_partner is not null then
+    select coalesce(case p_cartela
+                      when 'A3 MIX' then p.price_mix_cents
+                      when 'A3 P' then p.price_p_cents
+                      else p.price_g_cents
+                    end, v_price)
+      into v_price
+      from public.partners p where p.id = v_partner;
+  end if;
+
+  loop
+    v_num := 'LH' || to_char(now() at time zone 'America/Sao_Paulo', 'YYMMDD')
+             || '-' || (floor(random() * 9000) + 1000)::int::text;
+    begin
+      insert into public.orders (
+        order_number, status, customer_name, texto_p, texto_g, cartela, cor,
+        personagem_id, personagem_nome, image_path, amount_cents, partner_id, tenant_id
+      ) values (
+        v_num, 'aberto', nullif(trim(p_customer_name), ''), coalesce(p_texto_p, ''),
+        coalesce(p_texto_g, ''), p_cartela, p_cor, p_personagem_id,
+        coalesce(p_personagem_nome, ''), p_image_path, coalesce(v_price, 0),
+        v_partner, t.id
+      ) returning id into v_id;
+      exit;
+    exception when unique_violation then
+      v_tries := v_tries + 1;
+      if v_tries > 8 then raise; end if;
+    end;
+  end loop;
+
+  return jsonb_build_object(
+    'id', v_id,
+    'order_number', v_num,
+    'amount_cents', coalesce(v_price, 0),
+    'partner_id', v_partner,
+    'tenant_id', t.id
+  );
+end;
+$$;
+
+revoke all on function public.create_order(text, text, text, text, text, text, text, text, text) from public;
+grant execute on function public.create_order(text, text, text, text, text, text, text, text, text) to anon, authenticated;
+
+/* ---------------- Parceiros ---------------- */
+
+-- Admin cadastra/edita parceiro da sua loja. Se já existir usuário no Auth com o e-mail
+-- (e confirmado), o acesso é ligado na hora; senão, quando o usuário for criado.
+create or replace function public.admin_save_partner(
+  p_id uuid,
+  p_tenant text,
+  p_name text,
+  p_email text,
+  p_active boolean,
+  p_price_mix_cents integer,
+  p_price_p_cents integer,
+  p_price_g_cents integer
+) returns public.partners
+language plpgsql security definer set search_path = public as $$
+declare
+  v_old public.partners%rowtype;
+  v_user uuid;
+  v_row public.partners%rowtype;
+  v_email text := nullif(lower(trim(coalesce(p_email, ''))), '');
+begin
+  if not public.admin_manages(p_tenant) then
+    raise exception 'Sem permissão para esta loja';
+  end if;
+  if coalesce(trim(p_name), '') = '' then
+    raise exception 'Informe o nome do parceiro';
+  end if;
+  if v_email is not null and v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'E-mail inválido';
+  end if;
+  if coalesce(p_price_mix_cents, 0) < 0 or coalesce(p_price_p_cents, 0) < 0 or coalesce(p_price_g_cents, 0) < 0 then
+    raise exception 'Preço inválido';
+  end if;
+
+  select u.id into v_user from auth.users u
+   where v_email is not null and lower(u.email) = v_email and u.email_confirmed_at is not null;
+
+  if v_user is not null and exists (select 1 from public.admins a where a.user_id = v_user) then
+    raise exception 'Este e-mail é de um admin';
+  end if;
+
+  if p_id is null then
+    insert into public.partners (tenant_id, name, email, active, user_id,
+                                 price_mix_cents, price_p_cents, price_g_cents)
+    values (p_tenant, trim(p_name), v_email, coalesce(p_active, true), v_user,
+            p_price_mix_cents, p_price_p_cents, p_price_g_cents)
+    returning * into v_row;
+  else
+    select * into v_old from public.partners where id = p_id;
+    if not found or not public.admin_manages(v_old.tenant_id) then
+      raise exception 'Parceiro não encontrado';
+    end if;
+    update public.partners set
+      tenant_id = p_tenant,
+      name = trim(p_name),
+      email = v_email,
+      active = coalesce(p_active, true),
+      -- mesmo e-mail: mantém o acesso; e-mail novo: liga ao usuário dele (se existir)
+      user_id = case when v_email is not distinct from lower(v_old.email) then coalesce(v_old.user_id, v_user)
+                     when v_user is not null then v_user
+                     when v_old.email is null then v_old.user_id
+                     else null end,
+      price_mix_cents = p_price_mix_cents,
+      price_p_cents = p_price_p_cents,
+      price_g_cents = p_price_g_cents
+    where id = p_id
+    returning * into v_row;
+  end if;
+  return v_row;
+end;
+$$;
+
+revoke all on function public.admin_save_partner(uuid, text, text, text, boolean, integer, integer, integer) from public, anon;
+grant execute on function public.admin_save_partner(uuid, text, text, text, boolean, integer, integer, integer) to authenticated;
+
+-- Liga o usuário do Auth ao parceiro pelo e-mail, só depois de o e-mail estar confirmado
+create or replace function public.link_partner_by_email()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.email_confirmed_at is not null then
+    update public.partners p
+       set user_id = new.id
+     where p.user_id is null
+       and p.email is not null
+       and lower(p.email) = lower(new.email);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists link_partner_on_user on auth.users;
+create trigger link_partner_on_user
+  after insert or update of email_confirmed_at on auth.users
+  for each row execute function public.link_partner_by_email();
+
+/* ---------------- Depois de criar usuários no Auth ----------------
+
+-- Você (super-admin, vê e configura todas as lojas):
+insert into public.admins (user_id, tenant_id)
+select id, null from auth.users where email = 'SEU-EMAIL-AQUI'
+on conflict (user_id) do update set tenant_id = null;
+
+-- Admin da gráfica (só a loja centergraf):
+insert into public.admins (user_id, tenant_id)
+select id, 'centergraf' from auth.users where email = 'EMAIL-DA-GRAFICA'
+on conflict (user_id) do update set tenant_id = 'centergraf';
+-- Domínios de cada loja (o site também resolve pelo js/config.js):
+update public.tenants set domains = '{etiquetas.lhdigital.com.br}' where id = 'lhdigital';
+
+-- Parceiros: cadastre pelo Admin → Parceiros (nome, e-mail, preços).
+-- Para dar acesso: Authentication → Users → Add user (com o mesmo e-mail, "Auto Confirm User").
+*/
