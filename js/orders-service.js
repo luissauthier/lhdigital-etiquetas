@@ -3,6 +3,7 @@ window.OrdersService = (() => {
   const LS_ORDERS = 'lhdigital_orders_v1';
   const LS_PARTNERS = 'lhdigital_partners_v1';
   const LS_SESSION = 'lhdigital_session_v1';
+  const LS_USERS = 'lhdigital_users_v1';
 
   function cfg() { return window.APP_CONFIG; }
 
@@ -332,7 +333,13 @@ window.OrdersService = (() => {
     // Demo: admin@lhdigital.local / admin123 | parceiro@lhdigital.local / parceiro123
     const partners = ensureDemoPartners();
     if (email === 'admin@lhdigital.local' && password === 'admin123') {
-      const s = { role: 'admin', email, partner_id: null, tenant_id: null, is_super: true };
+      const s = adminSession({ email, is_super: true });
+      setDemoSession(s);
+      return s;
+    }
+    const du = readLS(LS_USERS, []).find(x => x.email === email && x.password === password && x.active);
+    if (du) {
+      const s = adminSession(du);
       setDemoSession(s);
       return s;
     }
@@ -351,18 +358,26 @@ window.OrdersService = (() => {
     setDemoSession(null);
   }
 
+  // Linha de admins → sessão do painel (aceita também o modelo antigo, só com tenant_id)
+  function adminSession(a) {
+    const is_super = a.is_super === undefined ? !a.tenant_id : Boolean(a.is_super);
+    const tenant_ids = is_super ? [] : (a.tenant_ids || [a.tenant_id].filter(Boolean));
+    return {
+      role: 'admin', email: a.email || '', user_id: a.user_id, partner_id: null,
+      is_super, tenant_ids, tenant_id: is_super ? null : (tenant_ids[0] || null),
+      can_orders: is_super || a.can_orders !== false,
+      can_settings: is_super || a.can_settings !== false,
+      can_partners: is_super || a.can_partners !== false
+    };
+  }
+
   async function currentUser() {
     const sb = client();
     if (sb) {
       const { data: { session } } = await sb.auth.getSession();
       if (!session) return null;
-      const { data: admin } = await sb.from('admins').select('user_id, tenant_id').eq('user_id', session.user.id).maybeSingle();
-      if (admin) {
-        return {
-          role: 'admin', email: session.user.email, user_id: session.user.id, partner_id: null,
-          tenant_id: admin.tenant_id || null, is_super: !admin.tenant_id
-        };
-      }
+      const { data: admin } = await sb.from('admins').select('*').eq('user_id', session.user.id).maybeSingle();
+      if (admin && admin.active !== false) return adminSession({ ...admin, email: session.user.email });
       const { data: partner } = await sb.from('partners').select('*').eq('user_id', session.user.id).maybeSingle();
       if (partner) {
         return {
@@ -438,7 +453,7 @@ window.OrdersService = (() => {
       list.push({ id: crypto.randomUUID(), password: 'parceiro123', ...row });
     }
     writeLS(LS_PARTNERS, list);
-    return row;
+    return args.p_id ? { id: args.p_id, ...row } : list[list.length - 1];
   }
 
   // Parceiro logado (para preço próprio no simulador)
@@ -459,6 +474,87 @@ window.OrdersService = (() => {
     if (!key) return 0;
     const own = partner ? partner[key] : null;
     return (own !== null && own !== undefined) ? own : (tenant?.[key] || 0);
+  }
+
+  /* ---- Usuários do painel (só administrador geral) ---- */
+
+  // Edge Function "usuarios": cria login / troca senha no servidor
+  async function callLogin(body) {
+    const { data, error } = await client().functions.invoke('usuarios', { body });
+    if (!error) return data;
+    const res = error.context;
+    let msg = '';
+    if (res && typeof res.json === 'function') msg = (await res.json().catch(() => ({}))).error || '';
+    if (!msg && (!res || !res.status || res.status === 404)) {
+      msg = 'a função "usuarios" ainda não está publicada no Supabase.';
+    }
+    throw new Error(msg || error.message);
+  }
+
+  async function listUsers() {
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.from('admins').select('*').order('created_at');
+      if (error) throw error;
+      return data || [];
+    }
+    return readLS(LS_USERS, []).map(({ password, ...rest }) => rest);
+  }
+
+  // user_id vazio = usuário novo (senha obrigatória). Retorna { existed } se o login já existia.
+  async function saveUser(u) {
+    const email = String(u.email || '').trim().toLowerCase();
+    const password = String(u.password || '');
+    if (!u.user_id && !password) throw new Error('Defina uma senha para o usuário novo');
+    if (password && password.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres');
+    if (!u.is_super) {
+      if (!(u.tenant_ids || []).length) throw new Error('Escolha pelo menos uma loja');
+      if (!u.can_orders && !u.can_settings && !u.can_partners) throw new Error('Escolha pelo menos uma permissão');
+    }
+    const sb = client();
+    if (sb) {
+      const save = async () => {
+        const { error } = await sb.rpc('admin_save_user', {
+          p_user_id: u.user_id || null, p_email: email, p_name: u.name || '', p_active: u.active !== false,
+          p_is_super: Boolean(u.is_super), p_tenant_ids: u.tenant_ids || [],
+          p_can_orders: Boolean(u.can_orders), p_can_settings: Boolean(u.can_settings),
+          p_can_partners: Boolean(u.can_partners)
+        });
+        if (error) throw error;
+      };
+      if (u.user_id) {
+        await save();
+        if (password) await callLogin({ target: 'admin', user_id: u.user_id, password });
+        return { existed: false };
+      }
+      const r = await callLogin({ target: 'admin', email, password });
+      await save();
+      return { existed: Boolean(r && r.existed) };
+    }
+    const list = readLS(LS_USERS, []);
+    const row = {
+      email, name: u.name || '', active: u.active !== false, is_super: Boolean(u.is_super),
+      tenant_ids: u.is_super ? [] : u.tenant_ids, can_orders: Boolean(u.is_super || u.can_orders),
+      can_settings: Boolean(u.is_super || u.can_settings), can_partners: Boolean(u.is_super || u.can_partners)
+    };
+    const i = list.findIndex(x => (u.user_id ? x.user_id === u.user_id : x.email === email));
+    if (i >= 0) list[i] = { ...list[i], ...row, ...(password ? { password } : {}) };
+    else list.push({ user_id: crypto.randomUUID(), password, ...row });
+    writeLS(LS_USERS, list);
+    return { existed: false };
+  }
+
+  // Cria o login do parceiro (ou troca a senha, se já tiver)
+  async function setPartnerPassword(partnerId, password) {
+    if (String(password || '').length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres');
+    if (client()) return callLogin({ target: 'partner', partner_id: partnerId, password });
+    const list = ensureDemoPartners();
+    const p = list.find(x => x.id === partnerId);
+    if (!p) throw new Error('Parceiro não encontrado');
+    p.password = password;
+    p.user_id = p.user_id || crypto.randomUUID();
+    writeLS(LS_PARTNERS, list);
+    return { updated: true };
   }
 
   async function partnerBalanceCents(partnerId) {
@@ -485,6 +581,9 @@ window.OrdersService = (() => {
     currentUser,
     listPartners,
     savePartner,
+    setPartnerPassword,
+    listUsers,
+    saveUser,
     myPartner,
     effectivePrice,
     partnerBalanceCents,

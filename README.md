@@ -38,15 +38,16 @@ Um código e um Supabase para várias lojas (`lhdigital`, `centergraf`, …).
 - **Preços, Pix e WhatsApp:** no **Admin → Loja**, por loja (tabela `tenants`).
   O cliente não digita valor: o preço é aplicado pelo servidor (`create_order`) e fica gravado no pedido.
 - **Quem vê o quê:**
-  - admin com `tenant_id` vazio = super-admin (todas as lojas)
-  - admin de uma loja = só os pedidos dela (a gráfica não vê os pedidos da lhdigital;
-    o super-admin baixa o PDF e envia para a gráfica)
+  - administrador geral = todas as lojas e o cadastro de usuários
+  - acesso por loja = só as lojas marcadas, com permissão para pedidos, configurações e/ou parceiros
+    (a gráfica não vê os pedidos da lhdigital; o administrador geral baixa o PDF e envia para ela)
   - parceiro = só os próprios pedidos; o pedido dele vai para a loja dele, em qualquer domínio
 - **Logo e cores da faixa:** no **Admin → Loja**, seção "Aparência" (logo PNG/JPG/WEBP até 1 MB, de 2 a 5 cores).
   O logo vai para o bucket público `brand-assets/<loja>/`; sem logo salvo, usa o padrão de `js/config.js`.
 - **Parceiros:** cadastrados no **Admin → Parceiros da loja** (nome, e-mail, preço próprio por cartela;
-  vazio = preço da loja). Acesso: criar o usuário no Supabase (Authentication → Add user, mesmo e-mail,
-  "Auto Confirm") — ele é ligado ao parceiro automaticamente pelo e-mail.
+  vazio = preço da loja). Acesso: preencha e-mail e senha no próprio cadastro.
+- **Usuários do painel:** no **Admin → Usuários e permissões** (só administrador geral). Os logins são criados
+  pela Edge Function [`usuarios`](supabase/functions/usuarios/index.ts).
 
 Nova loja: adicione em `TENANTS` (config.js) e insira em `public.tenants` (super-admin).
 
@@ -64,9 +65,11 @@ miniatura em `assets/personagens/thumbs/`, card em `assets/etiquetas/<id>_previe
 
 1. Crie o projeto em https://supabase.com e preencha URL + anon key em [`js/config.js`](js/config.js)
 2. Rode [`supabase/schema.sql`](supabase/schema.sql) no SQL Editor (pode rodar de novo a cada atualização)
-3. Auth → crie os usuários (você, admin da gráfica, parceiros)
-4. Rode os `insert`s comentados no fim do schema com os UUIDs (super-admin, admin de loja, parceiros)
-5. Entre no admin e defina preços, Pix e WhatsApp de cada loja
+3. Edge Functions → Deploy a new function → Via Editor: nome `usuarios`, cole
+   [`supabase/functions/usuarios/index.ts`](supabase/functions/usuarios/index.ts). Depois, nas configurações da
+   função, desligue "Verify JWT with legacy secret" (a própria função confere o login; o projeto usa chaves ES256)
+4. Só na primeira vez: crie o seu login em Authentication e rode o `insert` comentado no fim do schema
+5. Entre no admin, defina preços, Pix e WhatsApp de cada loja e cadastre os demais usuários
 
 ## Backup do catálogo antigo
 

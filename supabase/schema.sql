@@ -3,7 +3,8 @@
 --
 -- Modelo:
 --   tenants  = lojas (lhdigital, centergraf, …): domínio, marca, WhatsApp, Pix e preços
---   admins   = tenant_id NULL → super-admin (vê tudo); senão admin daquela loja (só os pedidos dela)
+--   admins   = usuários do painel: is_super (vê tudo e gerencia usuários) ou lojas em tenant_ids,
+--              com permissões can_orders / can_settings / can_partners (Admin → Usuários)
 --   partners = papelarias/livrarias, cada uma ligada a uma loja, com preço próprio opcional
 --              (vazio = usa o preço da loja). O acesso é ligado pelo e-mail do usuário no Auth.
 --   orders   = pedidos, sempre ligados a uma loja (e opcionalmente a um parceiro)
@@ -39,6 +40,22 @@ create table if not exists public.admins (
 );
 alter table public.admins
   add column if not exists tenant_id text references public.tenants (id) on delete cascade;
+alter table public.admins add column if not exists name text not null default '';
+alter table public.admins add column if not exists email text;
+alter table public.admins add column if not exists active boolean not null default true;
+alter table public.admins add column if not exists is_super boolean;
+alter table public.admins add column if not exists tenant_ids text[] not null default '{}';
+alter table public.admins add column if not exists can_orders boolean not null default true;
+alter table public.admins add column if not exists can_settings boolean not null default true;
+alter table public.admins add column if not exists can_partners boolean not null default true;
+-- Migração do modelo antigo (tenant_id nulo = super-admin). Só pega linhas ainda não migradas.
+update public.admins
+   set is_super = (tenant_id is null),
+       tenant_ids = case when tenant_id is null then '{}'::text[] else array[tenant_id] end
+ where is_super is null;
+alter table public.admins alter column is_super set default false;
+alter table public.admins alter column is_super set not null;
+update public.admins a set email = lower(u.email) from auth.users u where u.id = a.user_id and a.email is null;
 
 create table if not exists public.partners (
   id uuid primary key default gen_random_uuid(),
@@ -94,28 +111,42 @@ alter table public.orders enable row level security;
 
 create or replace function public.is_admin()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.admins a where a.user_id = auth.uid());
+  select exists (select 1 from public.admins a where a.user_id = auth.uid() and a.active);
 $$;
 
 create or replace function public.is_super_admin()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.admins a where a.user_id = auth.uid() and a.tenant_id is null);
+  select exists (select 1 from public.admins a where a.user_id = auth.uid() and a.active and a.is_super);
 $$;
 
--- Admin pode configurar a loja t (super-admin ou admin da própria loja)
-create or replace function public.admin_manages(t text)
+-- O usuário logado tem a permissão perm ('orders' | 'settings' | 'partners') na loja t?
+create or replace function public.admin_can(t text, perm text)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.admins a
-    where a.user_id = auth.uid() and (a.tenant_id is null or a.tenant_id = t)
+    where a.user_id = auth.uid() and a.active
+      and (a.is_super or (
+        t = any (a.tenant_ids)
+        and case perm
+              when 'orders' then a.can_orders
+              when 'settings' then a.can_settings
+              when 'partners' then a.can_partners
+              else false
+            end))
   );
 $$;
 
--- Admin pode ver/produzir pedidos da loja t (super-admin ou admin da própria loja).
+-- Configurar a loja t (preços, Pix, marca)
+create or replace function public.admin_manages(t text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.admin_can(t, 'settings');
+$$;
+
+-- Ver/produzir pedidos da loja t.
 -- Pedidos da lhdigital NÃO aparecem para a gráfica: o super-admin baixa o PDF e envia manualmente.
 create or replace function public.admin_sees(t text)
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.admin_manages(t);
+  select public.admin_can(t, 'orders');
 $$;
 
 create or replace function public.my_partner_id()
@@ -179,7 +210,7 @@ create policy admins_select_self on public.admins
 drop policy if exists partners_select on public.partners;
 create policy partners_select on public.partners
   for select to authenticated
-  using (user_id = auth.uid() or public.admin_sees(tenant_id));
+  using (user_id = auth.uid() or public.admin_can(tenant_id, 'partners'));
 
 -- Orders: sem insert direto. Pedidos entram só pela função create_order (abaixo),
 -- que valida os campos e define loja, preço, status, nº e parceiro no servidor.
@@ -213,7 +244,16 @@ revoke insert on public.orders from authenticated;
 /* ---------------- Storage ---------------- */
 
 -- Bucket PRIVADO. Qualquer um envia (só em uploads/, até 5 MB, só imagem);
--- só admin lê (o admin gera URL assinada para montar o PDF).
+-- só lê quem pode ver o pedido daquela imagem (gera URL assinada para montar o PDF).
+create or replace function public.can_read_upload(p_path text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.orders o
+    where o.image_path = p_path and public.admin_sees(o.tenant_id)
+  );
+$$;
+create index if not exists orders_image_idx on public.orders (image_path) where image_path is not null;
+
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('order-uploads', 'order-uploads', false, 5242880, array['image/png','image/jpeg','image/webp'])
 on conflict (id) do update
@@ -229,7 +269,7 @@ create policy order_uploads_insert on storage.objects
 drop policy if exists order_uploads_select on storage.objects;
 create policy order_uploads_select on storage.objects
   for select to authenticated
-  using (bucket_id = 'order-uploads' and public.is_admin());
+  using (bucket_id = 'order-uploads' and public.can_read_upload(name));
 
 -- Bucket PÚBLICO de marca (logos das lojas). Qualquer um vê (é o logo do site);
 -- só o admin da loja envia/troca/apaga, e só dentro da pasta da loja: <loja>/arquivo.
@@ -382,7 +422,7 @@ declare
   v_row public.partners%rowtype;
   v_email text := nullif(lower(trim(coalesce(p_email, ''))), '');
 begin
-  if not public.admin_manages(p_tenant) then
+  if not public.admin_can(p_tenant, 'partners') then
     raise exception 'Sem permissão para esta loja';
   end if;
   if coalesce(trim(p_name), '') = '' then
@@ -410,7 +450,7 @@ begin
     returning * into v_row;
   else
     select * into v_old from public.partners where id = p_id;
-    if not found or not public.admin_manages(v_old.tenant_id) then
+    if not found or not public.admin_can(v_old.tenant_id, 'partners') then
       raise exception 'Parceiro não encontrado';
     end if;
     update public.partners set
@@ -456,20 +496,90 @@ create trigger link_partner_on_user
   after insert or update of email_confirmed_at on auth.users
   for each row execute function public.link_partner_by_email();
 
-/* ---------------- Depois de criar usuários no Auth ----------------
+/* ---------------- Usuários do painel ---------------- */
 
--- Você (super-admin, vê e configura todas as lojas):
-insert into public.admins (user_id, tenant_id)
-select id, null from auth.users where email = 'SEU-EMAIL-AQUI'
-on conflict (user_id) do update set tenant_id = null;
+-- Super-admin define lojas e permissões. O login (e-mail/senha) é criado antes, pela
+-- Edge Function "usuarios" (supabase/functions/usuarios).
+create or replace function public.admin_save_user(
+  p_user_id uuid,
+  p_email text,
+  p_name text,
+  p_active boolean,
+  p_is_super boolean,
+  p_tenant_ids text[],
+  p_can_orders boolean,
+  p_can_settings boolean,
+  p_can_partners boolean
+) returns public.admins
+language plpgsql security definer set search_path = public as $$
+declare
+  v_user uuid := p_user_id;
+  v_email text;
+  v_super boolean := coalesce(p_is_super, false);
+  v_active boolean := coalesce(p_active, true);
+  v_tenants text[];
+  v_row public.admins%rowtype;
+begin
+  if not public.is_super_admin() then
+    raise exception 'Só o administrador geral gerencia usuários';
+  end if;
 
--- Admin da gráfica (só a loja centergraf):
-insert into public.admins (user_id, tenant_id)
-select id, 'centergraf' from auth.users where email = 'EMAIL-DA-GRAFICA'
-on conflict (user_id) do update set tenant_id = 'centergraf';
+  if v_user is null then
+    select u.id into v_user from auth.users u
+     where lower(u.email) = lower(trim(coalesce(p_email, ''))) and u.email_confirmed_at is not null;
+  end if;
+  select lower(u.email) into v_email from auth.users u where u.id = v_user;
+  if v_email is null then
+    raise exception 'Login não encontrado para este e-mail';
+  end if;
+  if exists (select 1 from public.partners p where p.user_id = v_user) then
+    raise exception 'Este e-mail é de um parceiro';
+  end if;
+  if v_user = auth.uid() and not (v_super and v_active) then
+    raise exception 'Você não pode tirar o seu próprio acesso de administrador geral';
+  end if;
+
+  select coalesce(array_agg(t.id order by t.id), '{}') into v_tenants
+    from public.tenants t where t.id = any (coalesce(p_tenant_ids, '{}'));
+  if v_super then
+    v_tenants := '{}';
+  else
+    if cardinality(v_tenants) = 0 then
+      raise exception 'Escolha pelo menos uma loja';
+    end if;
+    if not (coalesce(p_can_orders, false) or coalesce(p_can_settings, false) or coalesce(p_can_partners, false)) then
+      raise exception 'Escolha pelo menos uma permissão';
+    end if;
+  end if;
+
+  insert into public.admins as a
+    (user_id, tenant_id, email, name, active, is_super, tenant_ids, can_orders, can_settings, can_partners)
+  values
+    (v_user, v_tenants[1], v_email, trim(coalesce(p_name, '')), v_active, v_super, v_tenants,
+     v_super or coalesce(p_can_orders, false),
+     v_super or coalesce(p_can_settings, false),
+     v_super or coalesce(p_can_partners, false))
+  on conflict (user_id) do update set
+    tenant_id = excluded.tenant_id, email = excluded.email, name = excluded.name,
+    active = excluded.active, is_super = excluded.is_super, tenant_ids = excluded.tenant_ids,
+    can_orders = excluded.can_orders, can_settings = excluded.can_settings,
+    can_partners = excluded.can_partners
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+
+revoke all on function public.admin_save_user(uuid, text, text, boolean, boolean, text[], boolean, boolean, boolean) from public, anon;
+grant execute on function public.admin_save_user(uuid, text, text, boolean, boolean, text[], boolean, boolean, boolean) to authenticated;
+
+/* ---------------- Primeira instalação ----------------
+
+-- Só o PRIMEIRO administrador geral é feito por aqui (depois, use Admin → Usuários).
+-- Crie o login em Authentication → Users → Add user ("Auto Confirm User") e rode:
+insert into public.admins (user_id, email, is_super)
+select id, lower(email), true from auth.users where email = 'SEU-EMAIL-AQUI'
+on conflict (user_id) do update set is_super = true, active = true;
+
 -- Domínios de cada loja (o site também resolve pelo js/config.js):
 update public.tenants set domains = '{etiquetas.lhdigital.com.br}' where id = 'lhdigital';
-
--- Parceiros: cadastre pelo Admin → Parceiros (nome, e-mail, preços).
--- Para dar acesso: Authentication → Users → Add user (com o mesmo e-mail, "Auto Confirm User").
 */

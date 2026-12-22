@@ -36,7 +36,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function refresh() {
     const status = filterStatus.value || null;
     const tenantId = filterTenant.hidden ? null : (filterTenant.value || null);
-    const orders = await OrdersService.listOrders({ status: status || undefined, tenantId });
+    const orders = (await OrdersService.listOrders({ status: status || undefined, tenantId }))
+      .filter(o => me.is_super || me.tenant_ids.includes(o.tenant_id || 'lhdigital'));
     ordersBody.innerHTML = '';
     if (!orders.length) {
       ordersBody.innerHTML = '<tr><td colspan="7">Nenhum pedido.</td></tr>';
@@ -202,20 +203,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function setupTenants() {
     tenants = await OrdersService.listTenants();
-    const seesAll = !me.tenant_id;
+    // Lojas deste usuário (administrador geral: todas)
+    const mine = me.is_super ? tenants : tenants.filter(t => me.tenant_ids.includes(t.id));
 
-    // Filtro de pedidos por loja (só super-admin)
     filterTenant.innerHTML = '<option value="">Todas as lojas</option>' +
-      tenants.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
-    filterTenant.hidden = !seesAll;
+      mine.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+    filterTenant.hidden = !me.can_orders || mine.length < 2;
 
-    // Lojas que este admin pode configurar
-    const editable = me.tenant_id ? tenants.filter(t => t.id === me.tenant_id) : tenants;
-    settingsTenant.innerHTML = editable
+    settingsTenant.innerHTML = mine
       .map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
-    const current = editable.find(t => t.id === cfg.TENANT) || editable[0];
+    const current = mine.find(t => t.id === cfg.TENANT) || mine[0];
     if (current) settingsTenant.value = current.id;
-    settingsTenant.disabled = editable.length < 2;
+    settingsTenant.disabled = mine.length < 2;
   }
 
   /* Aparência: logo e cores da faixa */
@@ -305,7 +304,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (semPreco) document.getElementById('settingsCard').open = true;
   }
 
-  settingsTenant.addEventListener('change', () => { loadSettings(); loadPartners(); });
+  // Mostra só o que o usuário pode usar (quem barra de verdade é o banco)
+  function applyPermissions() {
+    document.getElementById('tenantBar').hidden = !me.can_settings && !me.can_partners;
+    document.getElementById('settingsCard').hidden = !me.can_settings;
+    document.getElementById('partnersCard').hidden = !me.can_partners;
+    document.getElementById('usersCard').hidden = !me.is_super;
+    filterStatus.hidden = !me.can_orders;
+    document.getElementById('ordersTableBox').hidden = !me.can_orders;
+    detailBox.hidden = !me.can_orders;
+  }
+
+  function loadStoreCards() {
+    return Promise.all([
+      me.can_settings ? loadSettings() : null,
+      me.can_partners ? loadPartners() : null
+    ]);
+  }
+
+  settingsTenant.addEventListener('change', () => { resetPartnerForm(); loadStoreCards(); });
+
+  // Senha aleatória, sem caracteres que se confundem (0/O, 1/l/I)
+  function generatePassword() {
+    const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    let out = '';
+    while (out.length < 12) {
+      const [n] = crypto.getRandomValues(new Uint8Array(1));
+      if (n < 256 - (256 % abc.length)) out += abc[n % abc.length];
+    }
+    return out;
+  }
+  document.querySelectorAll('[data-gen]').forEach(btn => btn.addEventListener('click', () => {
+    document.getElementById(btn.getAttribute('data-gen')).value = generatePassword();
+  }));
 
   function fillTenantOptions() {
     const keep = settingsTenant.value;
@@ -327,6 +358,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     price_p_cents: document.getElementById('partnerP'),
     price_g_cents: document.getElementById('partnerG')
   };
+  const partnerPass = document.getElementById('partnerPass');
   const btnPartnerSave = document.getElementById('btnPartnerSave');
   let partners = [];
 
@@ -337,6 +369,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     pf.id.value = '';
     pf.name.value = '';
     pf.email.value = '';
+    partnerPass.value = '';
     pf.active.value = '1';
     ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => { pf[k].value = ''; });
     btnPartnerSave.textContent = 'Adicionar parceiro';
@@ -346,6 +379,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     pf.id.value = p.id;
     pf.name.value = p.name || '';
     pf.email.value = p.email || '';
+    partnerPass.value = '';
     pf.active.value = p.active === false ? '0' : '1';
     ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => {
       pf[k].value = p[k] === null || p[k] === undefined ? '' : centsToInput(p[k]);
@@ -367,7 +401,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       tr.innerHTML = `
         <td><strong>${esc(p.name)}</strong></td>
         <td>${esc(p.email || '—')}</td>
-        <td>${p.user_id ? 'Ligado' : '<span class="tag">Aguardando usuário</span>'}</td>
+        <td>${p.user_id ? 'Ligado' : '<span class="tag">Sem login</span>'}</td>
         <td>${priceCell(p.price_mix_cents)}</td>
         <td>${priceCell(p.price_p_cents)}</td>
         <td>${priceCell(p.price_g_cents)}</td>
@@ -383,7 +417,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     partnerStatus.textContent = 'Salvando…';
     try {
-      await OrdersService.savePartner({
+      const senha = partnerPass.value.trim();
+      if (senha && !pf.email.value.trim()) throw new Error('Informe o e-mail para criar o acesso');
+      if (senha && senha.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres');
+      const salvo = await OrdersService.savePartner({
         id: pf.id.value || null,
         tenant_id: settingsTenant.value,
         name: pf.name.value,
@@ -393,12 +430,110 @@ document.addEventListener('DOMContentLoaded', async () => {
         price_p_cents: optCents(pf.price_p_cents.value),
         price_g_cents: optCents(pf.price_g_cents.value)
       });
+      pf.id.value = salvo.id; // se a senha falhar, salvar de novo não duplica o parceiro
+      btnPartnerSave.textContent = 'Salvar alterações';
+      let msg = 'Salvo.';
+      if (senha) {
+        const r = await OrdersService.setPartnerPassword(salvo.id, senha);
+        msg = r && r.existed
+          ? 'Salvo, mas este e-mail já tem um login. A senha não foi trocada.'
+          : `Salvo. Acesso: ${pf.email.value.trim()} / ${senha}`;
+      }
       resetPartnerForm();
       await loadPartners();
-      partnerStatus.textContent = 'Salvo.';
+      partnerStatus.textContent = msg;
     } catch (err) {
       console.error(err);
       partnerStatus.textContent = 'Erro: ' + (err.message || err);
+    }
+  });
+
+  /* ---- Usuários e permissões (só administrador geral) ---- */
+  const $ = (id) => document.getElementById(id);
+  const userForm = $('userForm');
+  const userStatus = $('userStatus');
+  const PERMS = [['can_orders', 'canOrders', 'pedidos'], ['can_settings', 'canSettings', 'configurações'], ['can_partners', 'canPartners', 'parceiros']];
+
+  function fillUserForm(u) {
+    const isNew = !u;
+    const row = u || { can_orders: true, can_settings: true, can_partners: true, tenant_ids: [] };
+    const self = !isNew && row.user_id === me.user_id;
+    $('userId').value = row.user_id || '';
+    $('userName').value = row.name || '';
+    $('userEmail').value = row.email || '';
+    $('userEmail').readOnly = !isNew;
+    $('userPass').value = '';
+    $('userPass').required = isNew;
+    $('userPassLabel').textContent = isNew ? 'Senha (mínimo 8 caracteres)' : 'Nova senha (vazio = não muda)';
+    $('userType').value = row.is_super ? 'super' : 'loja';
+    $('userActive').value = row.active === false ? '0' : '1';
+    // Ninguém tira o próprio acesso
+    $('userType').disabled = self;
+    $('userActive').disabled = self;
+    $('userTenants').innerHTML = tenants.map(t => `
+      <label><input type="checkbox" value="${esc(t.id)}" ${(row.tenant_ids || []).includes(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('');
+    PERMS.forEach(([k, id]) => { $(id).checked = Boolean(row[k]); });
+    $('btnUserSave').textContent = isNew ? 'Adicionar usuário' : 'Salvar alterações';
+    syncUserType();
+  }
+
+  function syncUserType() {
+    const isSuper = $('userType').value === 'super';
+    $('userScope').hidden = isSuper;
+    $('userSuperNote').hidden = !isSuper;
+  }
+  $('userType').addEventListener('change', syncUserType);
+
+  async function loadUsers() {
+    const users = await OrdersService.listUsers();
+    const body = $('usersBody');
+    body.innerHTML = users.length ? '' : '<tr><td colspan="5">Nenhum usuário.</td></tr>';
+    users.forEach(u => {
+      const tr = document.createElement('tr');
+      tr.style.cursor = 'pointer';
+      const pode = PERMS.filter(([k]) => u[k]).map(p => p[2]).join(', ');
+      tr.innerHTML = `
+        <td><strong>${esc(u.name || '—')}</strong></td>
+        <td>${esc(u.email || '—')}</td>
+        <td>${u.is_super ? 'Todas' : esc((u.tenant_ids || []).map(tenantName).join(', ') || '—')}</td>
+        <td>${u.is_super ? 'Administrador geral' : esc(pode || '—')}</td>
+        <td><span class="pill-status ${u.active === false ? 'cancelado' : 'pago'}">${u.active === false ? 'inativo' : 'ativo'}</span></td>`;
+      tr.addEventListener('click', () => { fillUserForm(u); userStatus.textContent = ''; $('userName').focus(); });
+      body.appendChild(tr);
+    });
+  }
+
+  $('btnUserNew').addEventListener('click', () => { fillUserForm(null); userStatus.textContent = ''; });
+
+  userForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    userStatus.textContent = 'Salvando…';
+    $('btnUserSave').disabled = true;
+    try {
+      const email = $('userEmail').value.trim();
+      const password = $('userPass').value.trim();
+      const isSuper = $('userType').value === 'super';
+      const r = await OrdersService.saveUser({
+        user_id: $('userId').value || null,
+        name: $('userName').value.trim(),
+        email, password,
+        active: $('userActive').value === '1',
+        is_super: isSuper,
+        tenant_ids: [...$('userTenants').querySelectorAll('input:checked')].map(i => i.value),
+        can_orders: $('canOrders').checked,
+        can_settings: $('canSettings').checked,
+        can_partners: $('canPartners').checked
+      });
+      fillUserForm(null);
+      await loadUsers();
+      userStatus.textContent = r.existed
+        ? 'Permissões salvas. Este e-mail já tinha login; a senha continua a antiga (para trocar, clique no usuário).'
+        : password ? `Salvo. Acesso: ${email} / ${password}` : 'Salvo.';
+    } catch (err) {
+      console.error(err);
+      userStatus.textContent = 'Erro: ' + (err.message || err);
+    } finally {
+      $('btnUserSave').disabled = false;
     }
   });
 
@@ -433,10 +568,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const u = await requireAdmin();
   if (u) {
-    await setupTenants().then(() => Promise.all([loadSettings(), loadPartners()])).catch(err => {
+    applyPermissions();
+    await setupTenants().then(loadStoreCards).catch(err => {
       console.error(err);
       settingsStatus.textContent = 'Não foi possível carregar as configurações (rodou o schema.sql atualizado?).';
     });
-    await refresh();
+    if (me.is_super) {
+      fillUserForm(null);
+      loadUsers().catch(err => { console.error(err); userStatus.textContent = 'Erro: ' + (err.message || err); });
+    }
+    if (me.can_orders) await refresh();
   }
 });

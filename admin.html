@@ -33,11 +33,14 @@
         </div>
       </div>
 
+      <div class="tenant-bar" id="tenantBar">
+        <label for="settingsTenant">Configurar a loja</label><select id="settingsTenant"></select>
+      </div>
+
       <details class="card settings-card" id="settingsCard">
         <summary>Loja: preços, Pix, WhatsApp, logo e cores</summary>
         <form id="settingsForm">
           <div class="settings-grid">
-            <div><label for="settingsTenant">Loja</label><select id="settingsTenant"></select></div>
             <div><label for="tenantName">Nome exibido</label><input id="tenantName" type="text" maxlength="60"></div>
             <div><label for="tenantWhats">WhatsApp (com DDI/DDD)</label><input id="tenantWhats" type="text" inputmode="tel" placeholder="5551999999999"></div>
             <div><label for="priceMix">A3 MIX (R$)</label><input id="priceMix" type="text" inputmode="decimal" placeholder="0,00"></div>
@@ -79,7 +82,7 @@
       <details class="card settings-card" id="partnersCard">
         <summary>Parceiros da loja <span id="partnersTenantName"></span></summary>
         <p class="tag" style="margin-top:10px">Papelarias/livrarias que pedem pelo site. Preço vazio = usa o preço da loja.
-          Para dar acesso, crie o usuário no Supabase (Authentication → Add user, com o mesmo e-mail e "Auto Confirm").</p>
+          Para dar acesso ao site, preencha o e-mail e uma senha.</p>
         <div style="overflow-x:auto">
           <table class="orders-table">
             <thead><tr><th>Nome</th><th>E-mail</th><th>Acesso</th><th>MIX</th><th>P</th><th>G</th><th>Status</th></tr></thead>
@@ -91,6 +94,8 @@
           <div class="settings-grid">
             <div><label for="partnerName">Nome</label><input id="partnerName" type="text" maxlength="80" required></div>
             <div><label for="partnerEmail">E-mail de acesso</label><input id="partnerEmail" type="email" maxlength="120" placeholder="opcional"></div>
+            <div><label for="partnerPass">Senha de acesso</label>
+              <div class="pass-row"><input id="partnerPass" type="text" minlength="8" maxlength="72" autocomplete="off" spellcheck="false" placeholder="só para criar ou trocar"><button type="button" class="btn secondary" data-gen="partnerPass">Gerar</button></div></div>
             <div><label for="partnerMix">A3 MIX (R$)</label><input id="partnerMix" type="text" inputmode="decimal" placeholder="preço da loja"></div>
             <div><label for="partnerP">A3 P (R$)</label><input id="partnerP" type="text" inputmode="decimal" placeholder="preço da loja"></div>
             <div><label for="partnerG">A3 G (R$)</label><input id="partnerG" type="text" inputmode="decimal" placeholder="preço da loja"></div>
@@ -105,7 +110,48 @@
         </form>
       </details>
 
-      <div style="overflow-x:auto;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:8px">
+      <details class="card settings-card" id="usersCard" hidden>
+        <summary>Usuários e permissões</summary>
+        <p class="tag" style="margin-top:10px">Quem entra neste painel e o que pode fazer em cada loja. Clique em um usuário para editar.
+          Papelarias que só fazem pedidos ficam em "Parceiros da loja".</p>
+        <div style="overflow-x:auto">
+          <table class="orders-table">
+            <thead><tr><th>Nome</th><th>E-mail</th><th>Lojas</th><th>Pode</th><th>Status</th></tr></thead>
+            <tbody id="usersBody"></tbody>
+          </table>
+        </div>
+        <form id="userForm" style="margin-top:14px">
+          <input type="hidden" id="userId">
+          <div class="settings-grid">
+            <div><label for="userName">Nome</label><input id="userName" type="text" maxlength="80" required></div>
+            <div><label for="userEmail">E-mail</label><input id="userEmail" type="email" maxlength="120" required autocomplete="off"></div>
+            <div><label for="userPass" id="userPassLabel">Senha (mínimo 8 caracteres)</label>
+              <div class="pass-row"><input id="userPass" type="text" minlength="8" maxlength="72" autocomplete="off" spellcheck="false"><button type="button" class="btn secondary" data-gen="userPass">Gerar</button></div></div>
+            <div><label for="userType">Tipo</label>
+              <select id="userType"><option value="loja">Acesso por loja</option><option value="super">Administrador geral</option></select></div>
+            <div><label for="userActive">Status</label>
+              <select id="userActive"><option value="1">Ativo</option><option value="0">Inativo (sem acesso)</option></select></div>
+          </div>
+          <div id="userScope">
+            <fieldset class="check-group"><legend>Lojas que pode acessar</legend><div id="userTenants" class="check-row"></div></fieldset>
+            <fieldset class="check-group"><legend>O que pode fazer nessas lojas</legend>
+              <div class="check-row">
+                <label><input type="checkbox" id="canOrders"> Ver e produzir pedidos</label>
+                <label><input type="checkbox" id="canSettings"> Mudar preços, Pix, WhatsApp e logo</label>
+                <label><input type="checkbox" id="canPartners"> Cadastrar parceiros</label>
+              </div>
+            </fieldset>
+          </div>
+          <p class="tag" id="userSuperNote" style="margin-top:12px" hidden>Vê e altera todas as lojas e também gerencia os usuários.</p>
+          <div class="btns" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button type="submit" class="btn whats" id="btnUserSave">Adicionar usuário</button>
+            <button type="button" class="btn secondary" id="btnUserNew">Novo</button>
+            <span class="tag" id="userStatus" role="status"></span>
+          </div>
+        </form>
+      </details>
+
+      <div id="ordersTableBox" style="overflow-x:auto;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:8px">
         <table class="orders-table">
           <thead>
             <tr>
@@ -133,12 +179,12 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/opentype.js@1.3.4/dist/opentype.min.js"></script>
-  <script src="js/config.js?v=7"></script>
-  <script src="js/orders-service.js?v=7"></script>
-  <script src="js/site.js?v=7"></script>
-  <script src="js/catalog.js?v=7"></script>
-  <script src="js/labelLayout.js?v=7"></script>
-  <script src="js/svgGenerator.js?v=7"></script>
-  <script src="js/admin.js?v=7"></script>
+  <script src="js/config.js?v=8"></script>
+  <script src="js/orders-service.js?v=8"></script>
+  <script src="js/site.js?v=8"></script>
+  <script src="js/catalog.js?v=8"></script>
+  <script src="js/labelLayout.js?v=8"></script>
+  <script src="js/svgGenerator.js?v=8"></script>
+  <script src="js/admin.js?v=8"></script>
 </body>
 </html>
