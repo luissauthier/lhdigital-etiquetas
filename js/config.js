@@ -47,11 +47,24 @@ window.APP_CONFIG = (() => {
     return found ? found[0] : DEFAULT_TENANT;
   }
 
+  // Link do parceiro para os clientes dele: ?loja=<id>&parceiro=<codigo> (fica na sessão).
+  // Abrir um link só com ?loja= sai do link do parceiro.
+  function resolvePartner() {
+    const qs = new URLSearchParams(location.search);
+    const code = (qs.get('parceiro') || '').toLowerCase();
+    if (/^[a-z0-9-]{2,60}$/.test(code)) sessionStorage.setItem('lhdigital_parceiro', code);
+    else if (qs.has('loja')) sessionStorage.removeItem('lhdigital_parceiro');
+    return sessionStorage.getItem('lhdigital_parceiro') || null;
+  }
+
   const TENANT = resolveTenant();
+  const PARTNER_CODE = resolvePartner();
   const BRAND_INFO = TENANTS[TENANT];
 
   return {
     TENANT,
+    PARTNER_CODE,
+    PARTNER: null, // nome e WhatsApp do parceiro do link (site.js preenche)
     TENANTS,
     BRAND: BRAND_INFO.name,
     BRAND_INFO,

@@ -1,5 +1,8 @@
 /* Navegação, cabeçalho padrão e menu de perfil */
 window.Site = (() => {
+  let markReady;
+  const ready = new Promise(resolve => { markReady = resolve; }); // marca, parceiro e login carregados
+
   function esc(v) {
     return String(v ?? '')
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -12,6 +15,14 @@ window.Site = (() => {
     ['papelaria', 'hidewhats', 'zap'].forEach(k => {
       if (qs.has(k)) out.set(k, qs.get(k) || '');
     });
+    // Leva loja e parceiro nos links: quem copiar o endereço ou abrir em outra aba não se perde
+    const cfg = window.APP_CONFIG || {};
+    if (cfg.PARTNER_CODE) {
+      out.set('loja', cfg.TENANT);
+      out.set('parceiro', cfg.PARTNER_CODE);
+    } else if (qs.has('loja')) {
+      out.set('loja', cfg.TENANT);
+    }
     return out;
   }
 
@@ -33,7 +44,37 @@ window.Site = (() => {
       parceiro: cfg.path('parceiro.html'),
       whats: `https://wa.me/${cfg.WHATSAPP_NUMBER}`
     };
+    if (key === 'whats') return map.whats;
     return withParams(map[key] || '#');
+  }
+
+  // Página de pedido com o tema já escolhido
+  function themeUrl(id) {
+    const url = navUrl('etiquetas');
+    return id ? url + (url.includes('?') ? '&' : '?') + 'personagem=' + encodeURIComponent(id) : url;
+  }
+
+  // Link que o parceiro manda para os clientes dele
+  function partnerLink(p) {
+    const cfg = window.APP_CONFIG;
+    const qs = new URLSearchParams({ loja: p.tenant_id, parceiro: p.code });
+    return `${location.origin}${cfg.path('')}?${qs}`;
+  }
+
+  // Tempo de espera: "há 3 horas", "há 2 dias"
+  function since(date) {
+    const min = Math.max(0, Math.floor((Date.now() - new Date(date)) / 60000));
+    if (min < 1) return 'agora';
+    const [n, um, varios] = min < 60 ? [min, 'minuto', 'minutos']
+      : min < 1440 ? [Math.floor(min / 60), 'hora', 'horas'] : [Math.floor(min / 1440), 'dia', 'dias'];
+    return `há ${n} ${n === 1 ? um : varios}`;
+  }
+
+  // 5551999998888 → (51) 99999-8888
+  function formatPhone(v) {
+    const d = String(v || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+    const m = d.match(/^(\d{2})(\d{4,5})(\d{4})$/);
+    return m ? `(${m[1]}) ${m[2]}-${m[3]}` : String(v || '');
   }
 
   function pageKey() {
@@ -56,8 +97,8 @@ window.Site = (() => {
 
         <nav class="header-nav desktop-nav" aria-label="Principal">
           <a data-nav="home" class="${isActive('home').trim()}">Início</a>
-          <a data-nav="etiquetas" class="${isActive('etiquetas').trim()}">Etiquetas</a>
-          <a data-nav="catalogo" class="${isActive('catalogo').trim()}">Catálogo</a>
+          <a data-nav="etiquetas" class="${isActive('etiquetas').trim()}">Fazer pedido</a>
+          <a data-nav="catalogo" class="${isActive('catalogo').trim()}">Temas</a>
         </nav>
 
         <div class="header-right desktop-nav">
@@ -78,8 +119,8 @@ window.Site = (() => {
     }
     mobile.innerHTML = `
       <a data-nav="home" class="${isActive('home').trim()}">Início</a>
-      <a data-nav="etiquetas" class="${isActive('etiquetas').trim()}">Etiquetas</a>
-      <a data-nav="catalogo" class="${isActive('catalogo').trim()}">Catálogo</a>
+      <a data-nav="etiquetas" class="${isActive('etiquetas').trim()}">Fazer pedido</a>
+      <a data-nav="catalogo" class="${isActive('catalogo').trim()}">Temas</a>
       <a data-nav="whats" target="_blank" rel="noopener" class="btn whats block">WhatsApp</a>
       <div id="mobileAuth" class="mobile-auth"></div>
     `;
@@ -124,13 +165,19 @@ window.Site = (() => {
     applyBrand(null);
     if (!window.OrdersService) return;
     try {
-      const t = await OrdersService.getTenant();
+      const cfg = window.APP_CONFIG;
+      const [t, partner] = await Promise.all([
+        OrdersService.getStore(),
+        OrdersService.getPartnerInfo(cfg.PARTNER_CODE).catch(() => null)
+      ]);
+      cfg.PARTNER = partner;
       applyBrand(t);
-      if (t.whatsapp_number) {
-        window.APP_CONFIG.WHATSAPP_NUMBER = t.whatsapp_number;
-        qsZapOverride();
-        applyNavHrefs();
-      }
+      const whats = (partner && partner.whatsapp) || (t && t.whatsapp_number);
+      if (whats) cfg.WHATSAPP_NUMBER = whats;
+      qsZapOverride();
+      applyNavHrefs();
+      document.querySelectorAll('[data-partner-box]').forEach(el => { el.hidden = !partner; });
+      document.querySelectorAll('[data-partner]').forEach(el => { el.textContent = partner ? partner.name : ''; });
     } catch (err) {
       console.warn('Loja não carregou do banco; usando marca padrão.', err);
     }
@@ -163,7 +210,7 @@ window.Site = (() => {
   }
 
   function profileLabel(user) {
-    if (!user) return 'Login';
+    if (!user) return 'Entrar';
     if (user.role === 'admin') return 'Admin';
     if (user.role === 'partner') return user.partner_name || 'Parceiro';
     return user.email || 'Conta';
@@ -190,9 +237,9 @@ window.Site = (() => {
     const parceiroHref = navUrl('parceiro');
 
     if (!user) {
-      const loginBtn = `<a class="btn secondary header-login" href="${loginHref}">Login</a>`;
+      const loginBtn = `<a class="btn secondary header-login" href="${loginHref}">Entrar</a>`;
       if (desktop) desktop.innerHTML = loginBtn;
-      if (mobile) mobile.innerHTML = `<a class="btn secondary block" href="${loginHref}">Login</a>`;
+      if (mobile) mobile.innerHTML = `<a class="btn secondary block" href="${loginHref}">Entrar</a>`;
       return;
     }
 
@@ -275,7 +322,7 @@ window.Site = (() => {
     renderHeaderShell();
     applyNavHrefs();
     wireMenu();
-    await Promise.all([loadBrand(), renderAuth()]);
+    await Promise.all([loadBrand(), renderAuth()]).finally(markReady);
   }
 
   if (document.readyState === 'loading') {
@@ -285,7 +332,12 @@ window.Site = (() => {
   }
 
   return {
+    ready,
     esc,
+    themeUrl,
+    partnerLink,
+    formatPhone,
+    since,
     applyBrand,
     passParams,
     withParams,

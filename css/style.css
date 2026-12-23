@@ -18,6 +18,7 @@ body {
   margin: 0;
   padding: 0;
   overflow-x: hidden;
+  overflow-x: clip; /* hidden no body impede o topo e a prévia de ficarem fixos */
   background: #0b0e1a
 }
 

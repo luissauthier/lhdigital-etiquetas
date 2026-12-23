@@ -10,9 +10,9 @@ Live: https://luissauthier.github.io/lhdigital-etiquetas/
 |------|--------|
 | `index.html` | Início / produtos |
 | `etiquetas.html` | Personalizar + confirmar pedido → WhatsApp |
-| `catalogo.html` | Catálogo → volta ao pedido com tema |
+| `catalogo.html` | Temas → abre o pedido com o tema escolhido |
 | `admin.html` | Lista pedidos + **Gerar PDF da arte** |
-| `parceiro.html` | Login papelaria, saldo e Pix |
+| `parceiro.html` | Painel do parceiro: saldo, Pix, link para clientes, preços dele e pedidos |
 
 ## Fluxo
 
@@ -36,7 +36,12 @@ Um código e um Supabase para várias lojas (`lhdigital`, `centergraf`, …).
 - **Marca:** nome, logo e faixa colorida padrão em `js/config.js` → `TENANTS`;
   logos em `assets/tenants/<id>/`. O banco pode sobrescrever nome e WhatsApp.
 - **Preços, Pix e WhatsApp:** no **Admin → Loja**, por loja (tabela `tenants`).
-  O cliente não digita valor: o preço é aplicado pelo servidor (`create_order`) e fica gravado no pedido.
+  O site público não mostra preço nem Pix, e o banco não os entrega a visitantes (só `store_info`/`partner_info`).
+  O servidor grava o preço de referência no pedido (`create_order`); o admin pode trocar pelo valor combinado.
+- **Cliente:** nome e WhatsApp são obrigatórios em todo pedido, com loja, parceiro e origem gravados.
+- **Link do parceiro:** `?loja=<id>&parceiro=<codigo>` (código gerado do nome). Pedido entra no nome do parceiro
+  como `aguardando`; só produz e soma no saldo quando ele clica em "Mandar produzir" (ou o admin libera). O site
+  usa o WhatsApp do parceiro, se cadastrado.
 - **Quem vê o quê:**
   - administrador geral = todas as lojas e o cadastro de usuários
   - acesso por loja = só as lojas marcadas, com permissão para pedidos, configurações e/ou parceiros

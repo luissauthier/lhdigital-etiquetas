@@ -5,157 +5,151 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>lhdigital — Pedido de etiquetas escolares</title>
   <link rel="icon" href="assets/favicon.ico" type="image/png">
-  <meta name="description" content="Personalize etiquetas P e G, escolha o tema e confirme o pedido.">
+  <meta name="description" content="Escolha o tema, personalize as etiquetas escolares e envie o pedido.">
   <meta name="theme-color" content="#0f1220">
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/simulador.css">
-  <link rel="stylesheet" href="css/home.css">
+  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/pedido.css?v=9">
 </head>
 <body data-page="etiquetas">
   <header class="site-header" id="siteHeader"></header>
 
   <main>
-    <section class="hero">
-      <h1>Etiquetas escolares</h1>
-      <p>Personalize, confira a prévia e confirme o pedido. A produção gera o PDF na faca padrão.</p>
-    </section>
+    <div class="order-intro" id="orderIntro">
+      <h1>Monte suas etiquetas</h1>
+      <p>Escolha o tema, escreva o nome e veja na hora como fica.</p>
+      <p class="partner-note" data-partner-box hidden>Atendimento: <strong data-partner></strong></p>
+      <p class="partner-note" id="ownOrderNote" hidden></p>
+    </div>
 
-    <nav class="product-tabs" aria-label="Seções do produto">
-      <a class="tab active" href="#personalizar" id="tabPersonalizar">Personalizar</a>
-      <a class="tab" data-nav="catalogo" id="tabCatalogo">Catálogo</a>
-    </nav>
-
-    <section class="product-layout" id="personalizar">
-      <div class="product-preview">
+    <form id="orderForm" class="order-layout" novalidate>
+      <aside class="order-preview" aria-label="Prévia das etiquetas">
         <h2>Prévia</h2>
-        <p class="tag">Proporções reais: P = 40×10 mm • G = 75×40 mm</p>
-        <div class="preview-stack">
-          <div class="preview-item">
-            <p class="tag">Modelo P (40×10 mm)</p>
-            <canvas id="canvasP" width="400" height="100"></canvas>
-          </div>
-          <div class="preview-item">
-            <p class="tag">Modelo G (75×40 mm)</p>
-            <canvas id="canvasG" width="750" height="400"></canvas>
-          </div>
+        <div class="preview-pair">
+          <figure id="previewP">
+            <canvas id="canvasP" width="800" height="200" role="img" aria-label="Prévia da etiqueta pequena"></canvas>
+            <figcaption>Pequena <span>4 × 1 cm</span></figcaption>
+          </figure>
+          <figure id="previewG">
+            <canvas id="canvasG" width="1500" height="800" role="img" aria-label="Prévia da etiqueta grande"></canvas>
+            <figcaption>Grande <span>7,5 × 4 cm</span></figcaption>
+          </figure>
         </div>
-        <div class="preview-hint">
-          Os tamanhos da fonte e da imagem poderão ser ajustados na versão final.
-        </div>
-      </div>
+      </aside>
 
-      <div class="product-config">
-        <h2>Monte o pedido</h2>
-
-        <div class="row field-extra">
-          <div style="grid-column:span 12;">
-            <label for="clienteNome">Nome do cliente (opcional)</label>
-            <input id="clienteNome" type="text" placeholder="Ex.: Maria — Papelaria Centro" maxlength="80">
+      <div class="order-steps">
+        <section class="step" aria-labelledby="passo1">
+          <h2 id="passo1"><span class="step-num">1</span> Escolha o tema</h2>
+          <div class="theme-filters">
+            <input id="temaBusca" type="search" placeholder="Buscar: dinossauro, sonic, unicórnio…" aria-label="Buscar tema">
+            <select id="temaCategoria" aria-label="Categoria"></select>
           </div>
-        </div>
+          <div id="galeria" class="gallery" role="group" aria-label="Temas"></div>
+          <button type="button" class="btn secondary block" id="btnVerTodos"></button>
+          <input id="imgUpload" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <p class="field-error" id="erroTema" role="alert" hidden></p>
+        </section>
 
-        <div class="row" style="margin-top:12px">
-          <div style="grid-column:span 9;">
-            <label for="nome">Nome na etiqueta</label>
-            <input id="nome" type="text" placeholder="Ex.: João Medeiros da Silva" maxlength="48"
-              value="João Medeiros da Silva" autocomplete="name">
+        <section class="step" aria-labelledby="passo2">
+          <h2 id="passo2"><span class="step-num">2</span> Nome e cor</h2>
+          <div class="field">
+            <label for="nome">Nome que vai na etiqueta</label>
+            <input id="nome" type="text" placeholder="Ex.: Maria Silva" maxlength="48" autocomplete="off" aria-describedby="erroNome">
+            <p class="field-error" id="erroNome" role="alert" hidden></p>
           </div>
-          <div style="grid-column:span 3;">
-            <label for="corUnica">Cor (texto + borda)</label>
-            <input id="corUnica" type="color" value="#0000FF">
+          <div class="field" id="campoTextos">
+            <label class="check"><input id="chkTextos" type="checkbox"> Usar outro texto nas etiquetas grandes</label>
           </div>
-        </div>
+          <div class="field" id="wrapNomeG" hidden>
+            <label for="nomeG">Texto das etiquetas grandes</label>
+            <input id="nomeG" type="text" placeholder="Ex.: Maria Silva – 3º ano B" maxlength="60" autocomplete="off" aria-describedby="erroNomeG">
+            <p class="field-error" id="erroNomeG" role="alert" hidden></p>
+          </div>
+          <div class="field">
+            <label for="corUnica">Cor da borda e do texto</label>
+            <div class="color-row">
+              <input id="corUnica" type="color" value="#0000ff">
+              <button type="button" class="link-btn" id="btnCorTema" hidden>Voltar para a cor do tema</button>
+            </div>
+          </div>
+        </section>
 
-        <div class="row" style="margin-top:12px">
-          <div style="grid-column:span 6;">
-            <label style="display:flex;align-items:center;gap:8px;white-space:normal;">
-              <input id="chkTextos" type="checkbox">
-              Textos diferentes (P e G)
+        <section class="step" aria-labelledby="passo3">
+          <h2 id="passo3"><span class="step-num">3</span> Escolha a cartela</h2>
+          <div class="cartelas" role="radiogroup" aria-labelledby="passo3">
+            <label class="cartela">
+              <input type="radio" name="cartela" value="A3 MIX" checked>
+              <span class="cartela-body">
+                <strong>Mista</strong>
+                <span>120 pequenas + 12 grandes</span>
+                <small>Para todo o material: lápis, cadernos e livros</small>
+              </span>
+            </label>
+            <label class="cartela">
+              <input type="radio" name="cartela" value="A3 P">
+              <span class="cartela-body">
+                <strong>Só pequenas</strong>
+                <span>225 etiquetas</span>
+                <small>Para lápis, canetas, réguas e tesouras</small>
+              </span>
+            </label>
+            <label class="cartela">
+              <input type="radio" name="cartela" value="A3 G">
+              <span class="cartela-body">
+                <strong>Só grandes</strong>
+                <span>27 etiquetas</span>
+                <small>Para cadernos, livros e agendas</small>
+              </span>
             </label>
           </div>
-          <div style="grid-column:span 6;">
-            <label style="display:flex;align-items:center;gap:8px;white-space:normal;">
-              <input id="chkFixarCor" type="checkbox">
-              Fixar cor ao trocar personagem
-            </label>
+        </section>
+
+        <section class="step" aria-labelledby="passo4">
+          <h2 id="passo4"><span class="step-num">4</span> <span id="tituloContato">Seus dados</span></h2>
+          <div class="field">
+            <label for="clienteNome" id="labelCliente">Seu nome</label>
+            <input id="clienteNome" type="text" maxlength="80" autocomplete="name" aria-describedby="erroCliente">
+            <p class="field-error" id="erroCliente" role="alert" hidden></p>
           </div>
-        </div>
-
-        <div id="wrapNomeG" class="row" style="margin-top:12px; display:none">
-          <div style="grid-column:span 12;">
-            <label for="nomeG">Texto da etiqueta G (75×40 mm)</label>
-            <input id="nomeG" type="text" placeholder="Ex.: João Medeiros da Silva" maxlength="60"
-              value="João Medeiros da Silva">
+          <div class="field">
+            <label for="clienteWhats" id="labelWhats">Seu WhatsApp</label>
+            <input id="clienteWhats" type="tel" inputmode="tel" maxlength="20" autocomplete="tel-national" placeholder="(51) 99999-9999" aria-describedby="erroWhats ajudaWhats">
+            <p class="field-error" id="erroWhats" role="alert" hidden></p>
+            <p class="field-help" id="ajudaWhats">Usamos só para falar sobre este pedido.</p>
           </div>
-        </div>
+        </section>
 
-        <div class="row" style="margin-top:12px">
-          <div style="grid-column:span 8;">
-            <label for="cartela">Tipo de cartela</label>
-            <select id="cartela">
-              <option value="A3 MIX">A3 MIX (120 P + 12 G)</option>
-              <option value="A3 P">A3 P (225 P)</option>
-              <option value="A3 G">A3 G (27 G)</option>
-            </select>
-          </div>
-          <div style="grid-column:span 4;">
-            <label>Valor</label>
-            <div id="valorPedido" class="price-display" aria-live="polite">—</div>
-          </div>
-        </div>
-
-        <div style="margin-top:20px">
-          <label>Escolha um personagem</label>
-          <div class="tag">Ou use o catálogo para escolher um tema e voltar já preenchido.</div>
-          <div class="gallery-wrap">
-            <div id="galeria" class="gallery"></div>
-          </div>
-        </div>
-
-        <input id="imgUpload" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
-
-        <div class="note" style="margin-top:14px">
-          <strong>Imagem própria:</strong> selecione <strong>Minha imagem</strong> e envie o arquivo
-          (até 5 MB, ideal 800×800 px).
-        </div>
-
-        <div class="order-summary" id="orderSummary">
-          Confira a prévia e clique em <strong>Confirmar pedido</strong>.
-          O pedido será registrado e você poderá enviar a mensagem pelo WhatsApp.
-        </div>
-
-        <div class="btns" style="margin-top:24px">
-          <button id="btnWhats" class="btn whats" type="button">Confirmar pedido</button>
-          <button id="btnDownload" class="btn secondary" type="button">Baixar prévia (PNG)</button>
-          <button id="btnReset" class="btn secondary" type="button">Resetar</button>
+        <div class="order-submit">
+          <button id="btnEnviar" class="btn whats block" type="submit">Enviar pedido</button>
+          <p class="field-error" id="erroEnvio" role="alert" hidden></p>
+          <p class="field-help">Você não paga nada agora. O valor e a entrega são combinados pelo WhatsApp.</p>
         </div>
       </div>
-    </section>
+    </form>
 
-    <section id="duvidas" class="info-section">
-      <h2>Dúvidas, personalizações e cuidados</h2>
-      <div class="info">
-        <div class="note">
-          <strong>Papelarias:</strong> formalize o pedido aqui com o nome do cliente.
-          O PDF de produção é gerado no admin <span data-brand>lhdigital</span>.
-        </div>
-        <div class="note">
-          <strong>Cuidados com o adesivo:</strong> manter em local seco e arejado. Evite calor e umidade excessivos.
-        </div>
+    <section id="orderDone" class="order-done" tabindex="-1" hidden>
+      <p class="done-check" aria-hidden="true">✓</p>
+      <h1>Pedido recebido!</h1>
+      <p>Número do pedido: <strong id="doneNumero"></strong></p>
+      <img id="donePreview" alt="Prévia das etiquetas do pedido">
+      <dl id="doneResumo"></dl>
+      <p id="doneTexto"></p>
+      <a id="doneWhats" class="btn whats block" target="_blank" rel="noopener">Falar no WhatsApp sobre o pedido</a>
+      <div class="done-links">
+        <button type="button" class="link-btn" id="btnBaixar">Baixar a prévia</button>
+        <button type="button" class="link-btn" id="btnOutro">Fazer outro pedido</button>
       </div>
     </section>
   </main>
 
   <footer>© lhdigital — etiquetas escolares</footer>
 
-
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/config.js"></script>
-  <script src="js/orders-service.js"></script>
-  <script src="js/site.js"></script>
-  <script src="js/catalog.js"></script>
-  <script src="js/labelLayout.js"></script>
-  <script src="js/previewCanvas.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/config.js?v=9"></script>
+  <script src="js/orders-service.js?v=9"></script>
+  <script src="js/site.js?v=9"></script>
+  <script src="js/catalog.js?v=9"></script>
+  <script src="js/labelLayout.js?v=9"></script>
+  <script src="js/previewCanvas.js?v=9"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>

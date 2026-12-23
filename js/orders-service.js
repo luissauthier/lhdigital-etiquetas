@@ -171,12 +171,33 @@ window.OrdersService = (() => {
     return t;
   }
 
-  function priceForCartela(tenant, cartela) {
-    if (!tenant) return 0;
-    if (cartela === 'A3 MIX') return tenant.price_mix_cents || 0;
-    if (cartela === 'A3 P') return tenant.price_p_cents || 0;
-    if (cartela === 'A3 G') return tenant.price_g_cents || 0;
-    return 0;
+  // Marca da loja para o site público (sem preço nem Pix)
+  async function getStore(id = cfg().TENANT) {
+    const sb = client();
+    if (!sb) return getTenant(id);
+    const { data, error } = await sb.rpc('store_info', { p_id: id });
+    if (error) throw error;
+    return data;
+  }
+
+  // Parceiro do link ?parceiro=<codigo>: nome, WhatsApp e loja (null se não existir)
+  async function getPartnerInfo(code) {
+    if (!code) return null;
+    const sb = client();
+    if (sb) {
+      const { data, error } = await sb.rpc('partner_info', { p_code: code });
+      if (error) throw error;
+      return data || null;
+    }
+    const p = ensureDemoPartners().find(x => x.code === code && x.active);
+    return p ? { code: p.code, name: p.name, whatsapp: p.whatsapp || '', tenant_id: p.tenant_id } : null;
+  }
+
+  // WhatsApp brasileiro → 55 + DDD + número; '' se inválido
+  function normalizePhone(v) {
+    let d = String(v || '').replace(/\D/g, '').replace(/^0+/, '');
+    if (d.length === 10 || d.length === 11) d = '55' + d;
+    return /^55[1-9]\d{9,10}$/.test(d) ? d : '';
   }
 
   /* ---- Pedidos ---- */
@@ -194,23 +215,28 @@ window.OrdersService = (() => {
         p_cor: payload.cor || '',
         p_personagem_id: payload.personagem_id || null,
         p_personagem_nome: payload.personagem_nome || '',
-        p_image_path: payload.image_path || null
+        p_image_path: payload.image_path || null,
+        p_customer_whatsapp: payload.customer_whatsapp || null,
+        p_partner_code: cfg().PARTNER_CODE
       });
       if (error) throw error;
-      return { ...payload, ...data, status: 'aberto' };
+      return { ...payload, ...data };
     }
 
     // Demo (localStorage)
     const user = demoSession();
+    const byLink = ensureDemoPartners().find(p => p.code === cfg().PARTNER_CODE && p.active) || null;
     const partner = user?.role === 'partner'
-      ? ensureDemoPartners().find(p => p.id === user.partner_id) : null;
+      ? ensureDemoPartners().find(p => p.id === user.partner_id) : byLink;
     const tenantId = partner?.tenant_id || cfg().TENANT;
     const tenant = await getTenant(tenantId, { fresh: true });
     const order = {
       id: crypto.randomUUID(),
       order_number: genOrderNumber(),
-      status: 'aberto',
+      status: user?.role !== 'partner' && partner ? 'aguardando' : 'aberto',
       customer_name: payload.customer_name || null,
+      customer_whatsapp: payload.customer_whatsapp || null,
+      origin: user?.role === 'partner' ? 'parceiro' : partner ? 'link' : 'site',
       texto_p: payload.texto_p || '',
       texto_g: payload.texto_g || '',
       cartela: payload.cartela || '',
@@ -273,6 +299,22 @@ window.OrdersService = (() => {
     list[i] = { ...list[i], ...updated };
     writeLS(LS_ORDERS, list);
     return list[i];
+  }
+
+  // Parceiro logado: libera (true) ou cancela (false) um pedido que veio pelo link dele
+  async function decideOrder(id, approve) {
+    const sb = client();
+    if (sb) {
+      const { error } = await sb.rpc('partner_decide_order', { p_id: id, p_approve: approve });
+      if (error) throw error;
+      return;
+    }
+    const user = await currentUser();
+    const o = await getOrder(id);
+    if (!o || user?.role !== 'partner' || o.partner_id !== user.partner_id || o.status !== 'aguardando') {
+      throw new Error('Este pedido não está mais aguardando você');
+    }
+    await updateOrder(id, { status: approve ? 'aberto' : 'cancelado' });
   }
 
   const UPLOAD_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
@@ -396,6 +438,8 @@ window.OrdersService = (() => {
       list = [{
         id: '00000000-0000-4000-8000-000000000001',
         name: 'Papelaria Demo',
+        code: 'papelaria-demo',
+        whatsapp: '',
         email: 'parceiro@lhdigital.local',
         password: 'parceiro123',
         tenant_id: 'lhdigital',
@@ -422,6 +466,8 @@ window.OrdersService = (() => {
 
   // Admin: cria (id vazio) ou edita parceiro. Preço null = usa o preço da loja.
   async function savePartner(p) {
+    const whatsapp = normalizePhone(p.whatsapp);
+    if (p.whatsapp && !whatsapp) throw new Error('WhatsApp do parceiro inválido (use DDD + número)');
     const priceOrNull = (v) => (v === null || v === undefined || v === '' ? null : Math.max(0, Math.round(Number(v) || 0)));
     const args = {
       p_id: p.id || null,
@@ -431,7 +477,8 @@ window.OrdersService = (() => {
       p_active: p.active !== false,
       p_price_mix_cents: priceOrNull(p.price_mix_cents),
       p_price_p_cents: priceOrNull(p.price_p_cents),
-      p_price_g_cents: priceOrNull(p.price_g_cents)
+      p_price_g_cents: priceOrNull(p.price_g_cents),
+      p_whatsapp: whatsapp
     };
     const sb = client();
     if (sb) {
@@ -442,7 +489,7 @@ window.OrdersService = (() => {
     if (!args.p_name) throw new Error('Informe o nome do parceiro');
     const list = ensureDemoPartners();
     const row = {
-      tenant_id: args.p_tenant, name: args.p_name, email: args.p_email, active: args.p_active,
+      tenant_id: args.p_tenant, name: args.p_name, email: args.p_email, active: args.p_active, whatsapp,
       price_mix_cents: args.p_price_mix_cents, price_p_cents: args.p_price_p_cents, price_g_cents: args.p_price_g_cents
     };
     if (args.p_id) {
@@ -450,7 +497,11 @@ window.OrdersService = (() => {
       if (i < 0) throw new Error('Parceiro não encontrado');
       list[i] = { ...list[i], ...row };
     } else {
-      list.push({ id: crypto.randomUUID(), password: 'parceiro123', ...row });
+      const base = args.p_name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'parceiro';
+      let code = base;
+      for (let n = 2; list.some(x => x.code === code); n++) code = `${base}-${n}`;
+      list.push({ id: crypto.randomUUID(), password: 'parceiro123', code, ...row });
     }
     writeLS(LS_PARTNERS, list);
     return args.p_id ? { id: args.p_id, ...row } : list[list.length - 1];
@@ -560,12 +611,13 @@ window.OrdersService = (() => {
   async function partnerBalanceCents(partnerId) {
     const orders = await listOrders({ partnerId });
     return orders
-      .filter(o => o.status !== 'cancelado' && o.status !== 'pago')
+      .filter(o => !['aguardando', 'cancelado', 'pago'].includes(o.status))
       .reduce((sum, o) => sum + (o.amount_cents || 0), 0);
   }
 
   return {
     createOrder,
+    decideOrder,
     listOrders,
     getOrder,
     updateOrder,
@@ -573,9 +625,11 @@ window.OrdersService = (() => {
     uploadTenantLogo,
     getUploadUrl,
     getTenant,
+    getStore,
+    getPartnerInfo,
+    normalizePhone,
     listTenants,
     updateTenant,
-    priceForCartela,
     signIn,
     signOut,
     currentUser,

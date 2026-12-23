@@ -166,6 +166,11 @@ a.product-card:hover {
   color: var(--muted);
 }
 
+.pill-status.aguardando { color: #fdba74; border-color: rgba(253,186,116,.45); white-space: nowrap; }
+.waiting-order { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 20px; padding: 14px 0; line-height: 1.5; }
+.waiting-order + .waiting-order { border-top: 1px solid rgba(255,255,255,.1); }
+.waiting-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.waiting-actions .btn { width: auto; }
 .pill-status.aberto { color: #fde68a; border-color: rgba(253,230,138,.35); }
 .pill-status.produzindo { color: #7dd3fc; border-color: rgba(125,211,252,.35); }
 .pill-status.entregue,
@@ -287,3 +292,10 @@ a.product-card:hover {
 .check-row { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .check-row label { display: inline-flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
 .check-row input[type=checkbox] { width: auto; margin: 0; }
+
+/* main é grid: sem isto, tabela ou link longo alarga a página no celular */
+main > * { min-width: 0; }
+.pix-box { overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .waiting-actions, .waiting-actions .btn { width: 100%; }
+}

@@ -3,109 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>lhdigital — Catálogo de etiquetas</title>
+  <title>lhdigital — Temas de etiquetas</title>
   <link rel="icon" href="assets/favicon.ico" type="image/png">
-  <meta name="description" content="Catálogo de etiquetas escolares por tema e prioridade.">
+  <meta name="description" content="Todos os temas de etiquetas escolares.">
   <meta name="theme-color" content="#0f1220">
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/catalogo.css">
-  <link rel="stylesheet" href="css/home.css">
+  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/pedido.css?v=9">
 </head>
 <body data-page="catalogo">
   <header class="site-header" id="siteHeader"></header>
 
-  <main class="page">
-    <nav class="product-tabs" aria-label="Seções do produto">
-      <a class="tab" data-nav="etiquetas">Personalizar</a>
-      <a class="tab active" href="#">Catálogo</a>
-    </nav>
-
-    <h1>Catálogo de etiquetas escolares</h1>
-    <p class="note">
-      Explore os temas e clique em <strong>Usar no pedido</strong> para abrir a personalização já preenchida.
-    </p>
-
+  <main>
+    <h1>Temas de etiquetas</h1>
     <div class="controls">
-      <input id="q" type="search" placeholder="Buscar por tema…" aria-label="Buscar">
-      <select id="catSelect" aria-label="Categoria">
-        <option value="">Categoria: Todas</option>
-        <option>Desenhos & Séries</option>
-        <option>Super-heróis</option>
-        <option>Jogos</option>
-        <option>Times</option>
-        <option>Carros & Veículos</option>
-        <option>Fofo/Cute</option>
-        <option>Neutros</option>
-      </select>
-      <select id="tierSelect" aria-label="Prioridade">
-        <option value="">Prioridade: Todas</option>
-        <option>Tier A</option>
-        <option>Tier B</option>
-        <option>Tier C</option>
-      </select>
+      <input id="q" type="search" placeholder="Buscar: dinossauro, sonic, unicórnio…" aria-label="Buscar tema">
+      <select id="catSelect" aria-label="Categoria"></select>
     </div>
-
-    <div id="list" class="grid" aria-live="polite"></div>
+    <div id="list" class="catalog" aria-live="polite"></div>
   </main>
 
   <footer>© lhdigital — etiquetas escolares</footer>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/config.js"></script>
-  <script src="js/orders-service.js"></script>
-  <script src="js/site.js"></script>
-  <script src="js/catalog.js"></script>
+  <script src="js/config.js?v=9"></script>
+  <script src="js/orders-service.js?v=9"></script>
+  <script src="js/site.js?v=9"></script>
+  <script src="js/catalog.js?v=9"></script>
   <script>
-    const cfg = window.APP_CONFIG;
-    let WHATSAPP_NUMBER = cfg.WHATSAPP_NUMBER;
-    const qs = new URLSearchParams(location.search);
-    if (qs.has('zap')) WHATSAPP_NUMBER = qs.get('zap').replace(/[^\d]/g, '');
-    const passParams = Site.passParams();
-
-    const ITEMS = window.CATALOG.ITEMS;
-
+    const { esc, themeUrl } = Site;
     const listEl = document.getElementById('list');
-    const segSel = document.getElementById('catSelect');
-    const tierSel = document.getElementById('tierSelect');
+    const cat = document.getElementById('catSelect');
     const q = document.getElementById('q');
+    const semAcento = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    function render(){
-      const seg = segSel.value;
-      const tier = tierSel.value;
-      const term = q.value.toLowerCase().trim();
-      const data = ITEMS.filter(it =>
-        (!seg || it.segmento === seg) &&
-        (!tier || it.tier === tier) &&
-        (!term || it.nome.toLowerCase().includes(term) || it.tags.some(t => String(t).toLowerCase().includes(term)))
-      );
-      listEl.innerHTML = '';
-      data.forEach(it => listEl.appendChild(card(it)));
-      if (!data.length) listEl.innerHTML = `<p class="note">Nenhum item encontrado com os filtros atuais.</p>`;
+    cat.innerHTML = '<option value="">Todas as categorias</option>' +
+      CATALOG.SEGMENTOS.map(s => `<option>${esc(s)}</option>`).join('');
+
+    function render() {
+      const termo = semAcento(q.value.trim());
+      const temas = CATALOG.ITEMS.filter(i =>
+        (!cat.value || i.segmento === cat.value) &&
+        (!termo || semAcento([i.nome, i.segmento, ...i.tags].join(' ')).includes(termo)));
+      const minha = `<a href="${esc(themeUrl(''))}"><strong>Usar a minha própria imagem</strong><span>Montar etiqueta</span></a>`;
+      listEl.innerHTML = temas.map(i => `
+        <a href="${esc(themeUrl(i.id))}">
+          <img src="${esc(CATALOG.previewUrl(i.id))}" alt="" loading="lazy">
+          <strong>${esc(i.nome)}</strong><span>Usar este tema</span>
+        </a>`).join('') || `<p>Nenhum tema encontrado.</p>${minha}`;
     }
-
-    function card(it){
-      const el = document.createElement('article');
-      el.className = 'card';
-      const simQS = new URLSearchParams(passParams);
-      simQS.set('personagem', it.id);
-      if (it.cor) simQS.set('cor', it.cor);
-      const simHref = `${cfg.path('etiquetas.html')}?${simQS}`;
-      el.innerHTML = `
-        <div class="thumb"><img alt="${it.nome}" src="${CATALOG.previewUrl(it.id)}" loading="lazy"></div>
-        <div class="title">${it.nome}</div>
-        <div class="badges">
-          <span class="badge">${it.segmento}</span>
-          <span class="badge">${it.tier}</span>
-          ${it.tags.map(t=>`<span class="badge">${t}</span>`).join('')}
-        </div>
-        <div class="actions">
-          <a class="btn" href="${simHref}" rel="noopener">Usar no pedido</a>
-        </div>`;
-      return el;
-    }
-
-    segSel.addEventListener('change', render);
-    tierSel.addEventListener('change', render);
+    cat.addEventListener('change', render);
     q.addEventListener('input', render);
     render();
   </script>

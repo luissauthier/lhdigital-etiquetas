@@ -5,45 +5,49 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>lhdigital — Etiquetas escolares</title>
   <link rel="icon" href="assets/favicon.ico" type="image/png">
-  <meta name="description" content="Peça etiquetas escolares personalizadas. Catálogo, prévia e pedido online — lhdigital.">
+  <meta name="description" content="Etiquetas escolares personalizadas: escolha o tema, veja a prévia e faça o pedido online.">
   <meta name="theme-color" content="#0f1220">
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/home.css">
+  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/pedido.css?v=9">
 </head>
 <body data-page="home">
   <header class="site-header" id="siteHeader"></header>
 
   <main class="home">
     <section class="home-hero">
-      <p class="eyebrow" data-brand>lhdigital</p>
-      <h1>Etiquetas escolares sob medida</h1>
-      <p class="lead">
-        Escolha o tema, personalize o nome e envie o pedido.
-        Ideal para famílias e papelarias parceiras.
-      </p>
+      <div>
+        <h1>Etiquetas escolares com o nome e o tema que a criança escolher</h1>
+        <p class="lead">Escolha entre dezenas de temas ou use a sua própria imagem e veja a etiqueta pronta antes de pedir.</p>
+        <div class="home-actions">
+          <a class="btn whats" data-nav="etiquetas">Fazer pedido</a>
+          <a class="btn secondary" data-nav="catalogo">Ver todos os temas</a>
+        </div>
+        <p class="partner-note" data-partner-box hidden>Atendimento: <strong data-partner></strong></p>
+      </div>
+      <div class="home-samples" id="homeSamples"></div>
     </section>
 
-    <section class="product-grid" aria-label="Produtos">
-      <a class="product-card" data-nav="etiquetas">
-        <div class="product-card-badge">Disponível</div>
-        <h2>Etiquetas escolares</h2>
-        <p>Modelos P (lápis/caneta) e G (caderno/livro). Catálogo com dezenas de temas ou a sua imagem.</p>
-        <span class="product-card-cta">Pedir agora →</span>
-      </a>
-      <div class="product-card muted">
-        <div class="product-card-badge">Em breve</div>
-        <h2>Outros adesivos</h2>
-        <p>Formatos padronizados (ex.: redondo 5×5). Mesma lógica de faca e produção.</p>
-        <span class="product-card-cta">Em breve</span>
-      </div>
+    <section class="home-how">
+      <h2>Como funciona</h2>
+      <ol>
+        <li><strong>Monte</strong><p>Escolha o tema, escreva o nome e defina a cor.</p></li>
+        <li><strong>Envie o pedido</strong><p>Deixe seu nome e WhatsApp. Você não paga nada no site.</p></li>
+        <li><strong>Combine o valor e a entrega</strong><p>Chamamos você no WhatsApp para fechar o pedido.</p></li>
+      </ol>
     </section>
   </main>
 
   <footer>© lhdigital — etiquetas escolares</footer>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/config.js"></script>
-  <script src="js/orders-service.js"></script>
-  <script src="js/site.js"></script>
+  <script src="js/config.js?v=9"></script>
+  <script src="js/orders-service.js?v=9"></script>
+  <script src="js/site.js?v=9"></script>
+  <script src="js/catalog.js?v=9"></script>
+  <script>
+    document.getElementById('homeSamples').innerHTML = ['capivara', 'dinossauro', 'unicornio', 'cowboy']
+      .map(id => CATALOG.get(id)).filter(Boolean)
+      .map(t => `<a href="${Site.themeUrl(t.id)}"><img src="${CATALOG.previewUrl(t.id)}" alt="Etiqueta ${t.nome}"></a>`).join('');
+  </script>
 </body>
 </html>

@@ -6,9 +6,9 @@
   <title>lhdigital — Admin</title>
   <link rel="icon" href="assets/favicon.ico" type="image/png">
   <meta name="theme-color" content="#0f1220">
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/simulador.css">
-  <link rel="stylesheet" href="css/home.css">
+  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/simulador.css?v=9">
+  <link rel="stylesheet" href="css/home.css?v=9">
 </head>
 <body data-page="admin">
   <header class="site-header" id="siteHeader"></header>
@@ -24,6 +24,7 @@
           <select id="filterTenant" aria-label="Filtrar loja" hidden></select>
           <select id="filterStatus" aria-label="Filtrar status">
             <option value="">Todos</option>
+            <option value="aguardando">Aguardando parceiro</option>
             <option value="aberto">Aberto</option>
             <option value="produzindo">Produzindo</option>
             <option value="entregue">Entregue</option>
@@ -94,6 +95,7 @@
           <div class="settings-grid">
             <div><label for="partnerName">Nome</label><input id="partnerName" type="text" maxlength="80" required></div>
             <div><label for="partnerEmail">E-mail de acesso</label><input id="partnerEmail" type="email" maxlength="120" placeholder="opcional"></div>
+            <div><label for="partnerWhats">WhatsApp</label><input id="partnerWhats" type="tel" maxlength="20" placeholder="recebe os clientes do link"></div>
             <div><label for="partnerPass">Senha de acesso</label>
               <div class="pass-row"><input id="partnerPass" type="text" minlength="8" maxlength="72" autocomplete="off" spellcheck="false" placeholder="só para criar ou trocar"><button type="button" class="btn secondary" data-gen="partnerPass">Gerar</button></div></div>
             <div><label for="partnerMix">A3 MIX (R$)</label><input id="partnerMix" type="text" inputmode="decimal" placeholder="preço da loja"></div>
@@ -102,6 +104,8 @@
             <div><label for="partnerActive">Status</label>
               <select id="partnerActive"><option value="1">Ativo</option><option value="0">Inativo</option></select></div>
           </div>
+          <p class="tag" id="partnerLinkBox" hidden>Link para os clientes dele: <a id="partnerLink" target="_blank" rel="noopener"></a>
+            <button type="button" class="btn secondary" id="btnCopyLink" style="width:auto;padding:6px 12px">Copiar</button></p>
           <div class="btns" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
             <button type="submit" class="btn whats" id="btnPartnerSave">Adicionar parceiro</button>
             <button type="button" class="btn secondary" id="btnPartnerNew">Novo</button>
@@ -158,6 +162,7 @@
               <th>Nº</th>
               <th>Loja</th>
               <th>Cliente</th>
+              <th>Parceiro</th>
               <th>Tema</th>
               <th>Nome etiqueta</th>
               <th>Status</th>
@@ -179,12 +184,12 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/opentype.js@1.3.4/dist/opentype.min.js"></script>
-  <script src="js/config.js?v=8"></script>
-  <script src="js/orders-service.js?v=8"></script>
-  <script src="js/site.js?v=8"></script>
-  <script src="js/catalog.js?v=8"></script>
-  <script src="js/labelLayout.js?v=8"></script>
-  <script src="js/svgGenerator.js?v=8"></script>
-  <script src="js/admin.js?v=8"></script>
+  <script src="js/config.js?v=9"></script>
+  <script src="js/orders-service.js?v=9"></script>
+  <script src="js/site.js?v=9"></script>
+  <script src="js/catalog.js?v=9"></script>
+  <script src="js/labelLayout.js?v=9"></script>
+  <script src="js/svgGenerator.js?v=9"></script>
+  <script src="js/admin.js?v=9"></script>
 </body>
 </html>

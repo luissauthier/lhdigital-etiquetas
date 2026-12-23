@@ -13,6 +13,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   let tenants = [];
   const tenantName = (id) => (tenants.find(t => t.id === id)?.name) || id || '—';
 
+  // Nome do parceiro do pedido. Quem não tem permissão de parceiros vê só que existe um.
+  let partnerNames = new Map();
+  const partnerName = (o) => (o.partner_id ? partnerNames.get(o.partner_id) || 'Parceiro' : '—');
+  const ORIGINS = { site: 'Cliente, direto no site', link: 'Cliente, pelo link do parceiro', parceiro: 'Parceiro, pelo painel dele' };
+
+  const statusText = (o) => (o.status === 'aguardando' ? `aguardando parceiro · ${Site.since(o.created_at)}` : o.status);
+
   function money(cents) {
     return 'R$ ' + ((cents || 0) / 100).toFixed(2).replace('.', ',');
   }
@@ -40,7 +47,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       .filter(o => me.is_super || me.tenant_ids.includes(o.tenant_id || 'lhdigital'));
     ordersBody.innerHTML = '';
     if (!orders.length) {
-      ordersBody.innerHTML = '<tr><td colspan="7">Nenhum pedido.</td></tr>';
+      ordersBody.innerHTML = '<tr><td colspan="8">Nenhum pedido.</td></tr>';
       detailBox.innerHTML = '<p class="note">Selecione um pedido na lista.</p>';
       return;
     }
@@ -51,14 +58,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         <td><strong>${esc(o.order_number)}</strong></td>
         <td>${esc(tenantName(o.tenant_id || 'lhdigital'))}</td>
         <td>${esc(o.customer_name || '—')}</td>
+        <td>${esc(partnerName(o))}</td>
         <td>${esc(o.personagem_nome || '—')}</td>
         <td>${esc(o.texto_p || '—')}</td>
-        <td><span class="pill-status ${esc(o.status)}">${esc(o.status)}</span></td>
+        <td><span class="pill-status ${esc(o.status)}">${esc(statusText(o))}</span></td>
         <td>${money(o.amount_cents)}</td>`;
       tr.addEventListener('click', () => showDetail(o.id));
       ordersBody.appendChild(tr);
     });
-    if (selectedId) showDetail(selectedId);
+    if (selectedId) await showDetail(selectedId);
   }
 
   async function showDetail(id) {
@@ -76,29 +84,57 @@ document.addEventListener('DOMContentLoaded', async () => {
       <h2>Pedido ${esc(o.order_number)}</h2>
       <p class="tag">${esc(tenantName(o.tenant_id || 'lhdigital'))} · ${esc(o.customer_name || 'Sem nome de cliente')} · ${new Date(o.created_at).toLocaleString('pt-BR')}</p>
       <div class="note" style="margin-top:12px">
+        <div><strong>WhatsApp:</strong> ${o.customer_whatsapp
+          ? `<a href="https://wa.me/${esc(String(o.customer_whatsapp).replace(/\D/g, ''))}" target="_blank" rel="noopener" style="color:#7dd3fc">${esc(Site.formatPhone(o.customer_whatsapp))}</a>` : '—'}</div>
+        <div><strong>Parceiro:</strong> ${esc(partnerName(o))}</div>
+        <div><strong>Origem:</strong> ${esc(ORIGINS[o.origin] || '—')}</div>
         <div><strong>Cartela:</strong> ${esc(o.cartela)}</div>
         <div><strong>Texto P:</strong> ${esc(o.texto_p)}</div>
         <div><strong>Texto G:</strong> ${esc(o.texto_g)}</div>
         <div><strong>Tema:</strong> ${esc(o.personagem_nome)} (${esc(o.personagem_id || '—')})</div>
         <div><strong>Cor:</strong> <span style="color:${safeColor(o.cor)}">${esc(o.cor)}</span></div>
-        <div><strong>Valor:</strong> ${money(o.amount_cents)}</div>
-        <div><strong>Status:</strong> ${esc(o.status)}</div>
+        <div><strong>Status:</strong> ${esc(statusText(o))}</div>
       </div>
+      <form id="valueForm" style="margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <label for="orderValue" style="margin:0">Valor combinado (R$)</label>
+        <input id="orderValue" type="text" inputmode="decimal" style="width:110px" value="${centsToInput(o.amount_cents)}">
+        <button type="submit" class="btn secondary" style="width:auto;padding:8px 14px">Salvar valor</button>
+        <span class="tag" id="valueStatus" role="status" style="margin:0"></span>
+      </form>
       <div class="btns" style="margin-top:16px;display:flex;flex-wrap:wrap;gap:10px">
+        ${o.status === 'aguardando' ? `
+        <button type="button" class="btn whats" data-status="aberto">Liberar para produção</button>` : `
         <button type="button" class="btn whats" id="btnGenPdf">Gerar PDF da arte</button>
         <button type="button" class="btn secondary" data-status="produzindo">Marcar produzindo</button>
         <button type="button" class="btn secondary" data-status="entregue">Marcar entregue</button>
         <button type="button" class="btn secondary" data-status="pago">Marcar pago</button>
-        <button type="button" class="btn secondary" data-status="aberto">Reabrir</button>
+        <button type="button" class="btn secondary" data-status="aberto">Reabrir</button>`}
         ${o.status !== 'cancelado' ? '<button type="button" class="btn secondary btn-danger" data-status="cancelado">Cancelar pedido</button>' : ''}
       </div>
       <p class="demo-hint" id="pdfStatus"></p>`;
 
-    detailBox.querySelector('#btnGenPdf').addEventListener('click', () => generatePdf(o, tipoFaca));
+    detailBox.querySelector('#valueForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const status = detailBox.querySelector('#valueStatus');
+      const texto = detailBox.querySelector('#orderValue').value.trim();
+      if (!/^\d{1,3}(\.?\d{3})*(,\d{1,2})?$/.test(texto)) { status.textContent = 'Use o formato 34,00'; return; }
+      try {
+        await OrdersService.updateOrder(o.id, { amount_cents: inputToCents(texto) });
+        await refresh();
+        await showDetail(o.id);
+        detailBox.querySelector('#valueStatus').textContent = 'Valor salvo.';
+      } catch (err) {
+        console.error(err);
+        status.textContent = 'Erro: ' + (err.message || err);
+      }
+    });
+    detailBox.querySelector('#btnGenPdf')?.addEventListener('click', () => generatePdf(o, tipoFaca));
     detailBox.querySelectorAll('[data-status]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const novo = btn.getAttribute('data-status');
         if (novo === 'cancelado' && !confirm(`Cancelar o pedido ${o.order_number}? Ele sai do saldo do parceiro (dá para reabrir depois).`)) return;
+        if (o.status === 'aguardando' && novo === 'aberto'
+          && !confirm(`Liberar o pedido ${o.order_number} no lugar do parceiro? Ele entra no saldo do parceiro.`)) return;
         await OrdersService.updateOrder(o.id, { status: novo });
         await refresh();
         await showDetail(o.id);
@@ -353,6 +389,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     id: document.getElementById('partnerId'),
     name: document.getElementById('partnerName'),
     email: document.getElementById('partnerEmail'),
+    whatsapp: document.getElementById('partnerWhats'),
     active: document.getElementById('partnerActive'),
     price_mix_cents: document.getElementById('partnerMix'),
     price_p_cents: document.getElementById('partnerP'),
@@ -365,10 +402,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   const priceCell = (c) => (c === null || c === undefined ? '<span class="tag">loja</span>' : money(c));
   const optCents = (str) => (String(str || '').trim() === '' ? null : inputToCents(str));
 
+  const linkEl = document.getElementById('partnerLink');
+  function showPartnerLink(p) {
+    const ok = Boolean(p && p.code);
+    document.getElementById('partnerLinkBox').hidden = !ok;
+    linkEl.href = linkEl.textContent = ok ? Site.partnerLink(p) : '';
+  }
+  document.getElementById('btnCopyLink').addEventListener('click', async () => {
+    const copiou = await navigator.clipboard.writeText(linkEl.href).then(() => true, () => false);
+    partnerStatus.textContent = copiou ? 'Link copiado.' : 'Não deu para copiar. Selecione o link e copie.';
+  });
+
   function resetPartnerForm() {
     pf.id.value = '';
     pf.name.value = '';
     pf.email.value = '';
+    pf.whatsapp.value = '';
+    showPartnerLink(null);
     partnerPass.value = '';
     pf.active.value = '1';
     ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => { pf[k].value = ''; });
@@ -379,6 +429,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     pf.id.value = p.id;
     pf.name.value = p.name || '';
     pf.email.value = p.email || '';
+    pf.whatsapp.value = p.whatsapp ? Site.formatPhone(p.whatsapp) : '';
+    showPartnerLink(p);
     partnerPass.value = '';
     pf.active.value = p.active === false ? '0' : '1';
     ['price_mix_cents', 'price_p_cents', 'price_g_cents'].forEach(k => {
@@ -411,6 +463,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  async function loadPartnerNames() {
+    partnerNames = new Map((await OrdersService.listPartners()).map(p => [p.id, p.name]));
+  }
+
   document.getElementById('btnPartnerNew').addEventListener('click', () => { resetPartnerForm(); partnerStatus.textContent = ''; });
 
   partnerForm.addEventListener('submit', async (e) => {
@@ -425,6 +481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         tenant_id: settingsTenant.value,
         name: pf.name.value,
         email: pf.email.value,
+        whatsapp: pf.whatsapp.value,
         active: pf.active.value === '1',
         price_mix_cents: optCents(pf.price_mix_cents.value),
         price_p_cents: optCents(pf.price_p_cents.value),
@@ -440,7 +497,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           : `Salvo. Acesso: ${pf.email.value.trim()} / ${senha}`;
       }
       resetPartnerForm();
-      await loadPartners();
+      await Promise.all([loadPartners(), loadPartnerNames()]);
+      showPartnerLink(salvo);
       partnerStatus.textContent = msg;
     } catch (err) {
       console.error(err);
@@ -577,6 +635,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       fillUserForm(null);
       loadUsers().catch(err => { console.error(err); userStatus.textContent = 'Erro: ' + (err.message || err); });
     }
-    if (me.can_orders) await refresh();
+    if (me.can_orders) {
+      await loadPartnerNames().catch(console.error);
+      await refresh();
+    }
   }
 });
